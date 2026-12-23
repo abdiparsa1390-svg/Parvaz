@@ -127,6 +127,7 @@ function toolLabel(name: string) {
     read_file: 'خواندن فایل',
     write_file: 'نوشتن فایل',
     run_command: 'اجرای فرمان',
+    draw_image: 'کشیدن تصویر',
     screenshot: 'عکس صفحه',
     mouse_position: 'موقعیت موس',
     mouse_move: 'حرکت موس',
@@ -734,7 +735,7 @@ export default function Workspace({ providers, routerState, onOpenApi, onRefresh
                               <div className="tool-result">{t.result.replace(/\nVIEW: \S+/, '')}</div>
                               {(() => {
                                 const view = /\/api\/workspace\/file\?path=[^\s"]+/.exec(t.result || '');
-                                return view ? <img className="tool-img" src={view[0]} alt="screenshot" /> : null;
+                                return view ? <img className="tool-img" src={view[0]} alt={t.name === 'draw_image' ? 'تصویر ساخته‌شده' : 'عکس صفحه'} /> : null;
                               })()}
                             </>
                           )}

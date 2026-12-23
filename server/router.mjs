@@ -861,6 +861,8 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
     convo.unshift({ role: 'system', content: langPrompt });
   }
   let toolsDisabled = false;
+  // Guard: a model must not repeat the exact same tool call over and over.
+  const executedCalls = new Set();
   const maxIterations = agent ? 8 : 1;
 
   for (let iter = 0; iter < maxIterations; iter++) {
@@ -988,10 +990,16 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
           args = JSON.parse(tc.args || '{}');
         } catch {}
         let out = '';
-        try {
-          out = await executeTool(tc.name, args);
-        } catch (e) {
-          out = 'خطای ابزار: ' + String(e?.message || e);
+        const callKey = tc.name + ':' + (tc.args || '');
+        if (executedCalls.has(callKey)) {
+          out = 'این ابزار قبلاً با همین ورودی اجرا شد و نتیجه‌اش بالاست. دوباره اجرا نکن؛ همین حالا پاسخ نهایی را به کاربر بده.';
+        } else {
+          executedCalls.add(callKey);
+          try {
+            out = await executeTool(tc.name, args);
+          } catch (e) {
+            out = 'خطای ابزار: ' + String(e?.message || e);
+          }
         }
         if (tc.name === 'open_url' && args.url) emit({ type: 'open_url', url: String(args.url) });
         emit({ type: 'tool_result', name: tc.name, result: String(out).slice(0, 3000) });

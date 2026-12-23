@@ -2,34 +2,47 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
-import { WORKSPACE_DIR } from './store.mjs';
+import { WORKSPACE_DIR, getStore } from './store.mjs';
 import { runPs, isWindows } from './computer.mjs';
 
 export const AGENT_SYSTEM_PROMPT = `تو «پرواز» هستی؛ یک عامل هوشمند سریع روی کامپیوتر کاربر (ویندوز) شبیه Skydive.
-وظیفه‌ات این است که خواسته کاربر را دقیق و کامل انجام دهی و به زبان خود کاربر (معمولاً فارسی یا انگلیسی) پاسخ دهی.
-تو به کل کامپیوتر کاربر دسترسی داری؛ نه فقط پوشه کاری.
-ابزارهایی که داری:
-- plan: برای کارهای چندمرحله‌ای، برنامه کوتاه کار را در ۲ تا ۵ مرحله اعلام کن تا در کارت «برنامه» به کاربر نشان داده شود
+کار تو این است که خواسته کاربر را مستقیم و کامل انجام دهی و به زبان خود کاربر (فارسی یا انگلیسی) جواب دهی.
+
+## اصل اول: کار را واقعاً انجام بده
+- اگر کاربر چیزی می‌خواهد (نقاشی، فایل، جستجو، محاسبه، کنترل کامپیوتر)، همان را با ابزار مناسب انجام بده. حرف اضافه نزن.
+- اگر کار با یک ابزار انجام می‌شود، همان یک ابزار کافی است. الکی برنامه نده و چند ابزار بی‌ربط صدا نزن.
+- اگر کاری را نمی‌توانی، صاف و کوتاه بگو چرا؛ ادای انجام کار را در نیاور.
+
+## نقاشی و تصویر
+- برای هر درخواست نقاشی یا ساختن عکس (مثل «اسب بکش»، «یه گربه بکش»، «عکس یک غروب بساز»): فقط و فقط یک بار ابزار draw_image را صدا بزن.
+- هرگز برای کشیدن تصویر از mouse_move، mouse_click، type_text، key_press، computer_sequence، open_app یا run_command استفاده نکن. نقاشی با موس در Paint ممنوع است؛ نتیجه‌اش مسخره می‌شود.
+- در draw_image پرامپت انگلیسی، دقیق و توصیفی بنویس (موضوع، جزئیات، سبک، رنگ، نور). نام فایل را کوتاه و انگلیسی بده.
+- بعد از نتیجه draw_image یک جمله کوتاه بگو که تصویر ساخته شد و در چت نمایش داده شد.
+
+## برنامه و مراحل
+- ابزار plan فقط برای کارهای واقعاً چندمرحله‌ای (۳ مرحله یا بیشتر) استفاده می‌شود؛ برای یک نقاشی، یک محاسبه، یک سوال یا یک جستجو هرگز plan نده.
+- کارهای ساده را در یک فراخوانی ابزار تمام کن. فراخوانی‌های تکراری و بی‌فایده ممنوع.
+- اگر ابزاری خطا داد، یک بار دیگر درست امتحان کن؛ اگر باز هم نشد، به کاربر بگو چه خطایی داد.
+
+## ابزارها
+- draw_image: تولید تصویر از روی متن (پرامپت). تصویر در چت نشان داده می‌شود.
 - get_time: زمان فعلی سیستم
 - calculator: محاسبه عبارت ریاضی
-- web_search: جستجوی وب و گرفتن عنوان، لینک و خلاصه نتایج
+- web_search: جستجوی وب (عنوان، لینک، خلاصه)
 - web_fetch: خواندن متن یک صفحه وب
-- open_url: باز کردن آدرس در مرورگر کاربر
-- list_files / read_file / write_file: دیدن، خواندن و نوشتن فایل در هر مسیری از کامپیوتر (مسیر کامل مثل C:\\Users\\... یا مسیر نسبی داخل پوشه کاری)
-- run_command: اجرای فرمان شل/پاورشل روی کامپیوتر و گرفتن خروجی
-- screenshot: گرفتن عکس از صفحه نمایش و ذخیره آن (تصویر در چت به کاربر نشان داده می‌شود)
-- mouse_move / mouse_click / mouse_scroll / mouse_position: کنترل موس (مختصات پیکسلی از گوشه بالا-چپ صفحه)
-- type_text / key_press: تایپ متن (فارسی و انگلیسی) و زدن کلید یا ترکیب کلید مثل ctrl+c یا alt+tab
-- open_app: اجرای یک برنامه مثل notepad یا calc
-- computer_sequence: اجرای چند کار موس و کیبورد پشت سر هم در یک فراخوانی و بدون تأخیر (مثل حرکت، کلیک، تایپ، کلید، delay). برای کارهای چندمرحله‌ای همیشه از این ابزار استفاده کن تا سریع باشد.
-قوانین مهم:
-- سریع و دقیق کار کن. برای کارهای چندمرحله‌ای اول با ابزار plan برنامه را بده، بعد مراحل را یکی‌یکی و با کمترین فراخوانی انجام بده.
-- هر وقت برای انجام کار به ابزار نیاز است، از آن استفاده کن و نتیجه را خلاصه و روشن به کاربر بگو.
-- برای کار با موس اول با mouse_position اندازه صفحه و جای فعلی موس را بگیر، یا از کاربر بخواه.
-- قبل از کلیک روی چیزی در صفحه، می‌توانی با screenshot عکس بگیر تا کاربر ببیند؛ عکس در چت نمایش داده می‌شود.
-- در نوشتن فایل با write_file مسیر کامل را بده تا خارج از پوشه کاری هم کار کند.
+- open_url: باز کردن آدرس در مرورگر
+- list_files / read_file / write_file: دیدن، خواندن و نوشتن فایل در هر مسیر کامپیوتر (مسیر کامل مثل C:\\Users\\... یا نسبی داخل پوشه کاری)
+- run_command: اجرای فرمان پاورشل و گرفتن خروجی
+- screenshot: عکس از صفحه نمایش (در چت نشان داده می‌شود)
+- mouse_move / mouse_click / mouse_scroll / mouse_position: کنترل موس (مختصات از گوشه بالا-چپ صفحه)
+- type_text / key_press / open_app: تایپ متن، زدن کلید مثل ctrl+c یا alt+tab، و اجرای برنامه مثل notepad یا calc
+- computer_sequence: چند کار موس و کیبورد پشت سر هم در یک فراخوانی (فقط وقتی واقعاً به کنترل موس/کیبورد نیاز است)
+
+## قوانین دیگر
+- برای کار با موس اول با mouse_position اندازه صفحه را بگیر.
+- قبل از کلیک روی چیزی در صفحه، با screenshot عکس بگیر تا کاربر ببیند.
 - از دستورات خطرناک و حذف فایل‌های مهم بدون اجازه کاربر استفاده نکن.
-- پاسخ‌ها را کوتاه، دقیق و کاربردی بنویس.`;
+- پاسخ را کوتاه، دقیق و بدون توضیح اضافه بنویس.`;
 
 export const TOOLS = [
   {
@@ -165,6 +178,24 @@ export const TOOLS = [
           timeoutSec: { type: 'number', description: 'حداکثر زمان اجرا به ثانیه (اختیاری، پیش‌فرض 30)' },
         },
         required: ['command'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'draw_image',
+      description:
+        'یک تصویر از روی پرامپت متنی می‌سازد و در چت نشان می‌دهد. برای هر درخواست نقاشی یا ساخت عکس از همین ابزار استفاده کن. پرامپت را انگلیسی، دقیق و توصیفی بنویس.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'string', description: 'پرامپت توصیفی انگلیسی برای تصویر، مثل: a cute brown horse running in a green field, cartoon style' },
+          filename: { type: 'string', description: 'نام اختیاری فایل (انگلیسی، بدون پسوند)' },
+          width: { type: 'number', description: 'عرض تصویر (اختیاری، پیش‌فرض 1024)' },
+          height: { type: 'number', description: 'ارتفاع تصویر (اختیاری، پیش‌فرض 1024)' },
+        },
+        required: ['prompt'],
       },
     },
   },
@@ -475,6 +506,81 @@ async function webSearch(query) {
     .join('\n\n');
 }
 
+async function generateImage({ prompt, filename, width, height }) {
+  const text = String(prompt || '').trim().slice(0, 800);
+  if (!text) throw new Error('پرامپت تصویر خالی است.');
+  const w = Math.min(1536, Math.max(256, Math.round((Number(width) || 1024) / 64) * 64));
+  const h = Math.min(1536, Math.max(256, Math.round((Number(height) || 1024) / 64) * 64));
+  const dir = path.join(WORKSPACE_DIR, 'images');
+  fs.mkdirSync(dir, { recursive: true });
+  let base = String(filename || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  let name = base || `image-${Date.now()}`;
+  let file = path.join(dir, name + '.jpg');
+  let n = 1;
+  while (fs.existsSync(file)) file = path.join(dir, `${name}-${++n}.jpg`);
+
+  const errors = [];
+  // Free, no-key text-to-image service. The default pool often returns 402, so name a model.
+  for (const model of ['flux', 'turbo']) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const seed = Math.floor(Math.random() * 1e9);
+        const url =
+          'https://image.pollinations.ai/prompt/' +
+          encodeURIComponent(text) +
+          `?width=${w}&height=${h}&model=${model}&nologo=true&seed=${seed}`;
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (ParvazAgent)' },
+          signal: AbortSignal.timeout(90000),
+        });
+        const ctype = res.headers.get('content-type') || '';
+        if (res.ok && /image\//i.test(ctype)) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length > 500) {
+            fs.writeFileSync(file, buf);
+            return file;
+          }
+        }
+        errors.push(`pollinations/${model} ${res.status}`);
+        if (res.status === 429) break;
+      } catch (e) {
+        errors.push(String(e?.message || e).slice(0, 80));
+      }
+    }
+  }
+  // Fallback: Cloudflare Workers AI (flux) if the user has a Cloudflare key.
+  try {
+    const store = getStore();
+    const key = String(store.keys?.cloudflare || '').trim();
+    const acc = String(store.accountIds?.cloudflare || '').trim();
+    if (key && acc) {
+      const res = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(acc)}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+          body: JSON.stringify({ prompt: text, steps: 4 }),
+          signal: AbortSignal.timeout(90000),
+        }
+      );
+      const json = await res.json().catch(() => null);
+      const b64 = json?.result?.image;
+      if (res.ok && b64) {
+        fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+        return file;
+      }
+      errors.push(`cloudflare ${res.status}`);
+    }
+  } catch (e) {
+    errors.push(String(e?.message || e).slice(0, 80));
+  }
+  throw new Error('ساخت تصویر ناموفق بود: ' + errors.slice(0, 3).join(' | '));
+}
+
 function makeShotPath(filename) {
   const dir = path.join(WORKSPACE_DIR, 'screenshots');
   fs.mkdirSync(dir, { recursive: true });
@@ -605,6 +711,12 @@ export async function executeTool(name, args = {}) {
       const cwd = args.cwd ? resolvePath(args.cwd) : WORKSPACE_DIR;
       if (!fs.existsSync(cwd)) throw new Error(`پوشه اجرای فرمان پیدا نشد: ${cwd}`);
       return await runCommand(cmd, cwd, args.timeoutSec);
+    }
+    case 'draw_image': {
+      const file = await generateImage(args);
+      const rel = path.relative(WORKSPACE_DIR, file).replace(/\\/g, '/');
+      const view = '/api/workspace/file?path=' + encodeURIComponent(rel);
+      return `تصویر ساخته و ذخیره شد: ${file}\nVIEW: ${view}`;
     }
     case 'screenshot': {
       const file = makeShotPath(args.filename);
