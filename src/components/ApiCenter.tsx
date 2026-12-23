@@ -1,0 +1,545 @@
+import { useMemo, useState } from 'react';
+import {
+  deleteProviderKey,
+  ProviderView,
+  RouterState,
+  saveProviderKey,
+  testProvider,
+} from '../api';
+
+type Props = {
+  providers: ProviderView[];
+  routerState: RouterState | null;
+  onRefresh: () => Promise<void>;
+};
+
+const CAP_LABELS: Record<string, string> = {
+  chat: 'چت',
+  vision: 'بینایی',
+  reasoning: 'استدلال',
+  stt: 'ویس→متن',
+  tts: 'متن→ویس',
+  embedding: 'امبدینگ',
+  image: 'تصویر',
+};
+
+function fmtRemaining(ms: number) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} ثانیه`;
+  const m = Math.round(s / 60);
+  return `${m} دقیقه`;
+}
+
+function ProviderCard({
+  p,
+  onRefresh,
+  initialOpen,
+}: {
+  p: ProviderView;
+  onRefresh: () => Promise<void>;
+  initialOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(!!initialOpen);
+  const [keyDraft, setKeyDraft] = useState('');
+  const [accountDraft, setAccountDraft] = useState('');
+  const [baseDraft, setBaseDraft] = useState(p.baseUrl);
+  const [showKey, setShowKey] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [showModels, setShowModels] = useState(false);
+  const [modelQuery, setModelQuery] = useState('');
+
+  const filteredModels = useMemo(() => {
+    const q = modelQuery.trim().toLowerCase();
+    if (!q) return p.models;
+    return p.models.filter((m) => m.id.toLowerCase().includes(q));
+  }, [p.models, modelQuery]);
+
+  const draftBody = () => {
+    const body: { key?: string; baseUrl?: string; accountId?: string } = {};
+    if (keyDraft.trim()) body.key = keyDraft.trim();
+    if (accountDraft.trim()) body.accountId = accountDraft.trim();
+    const b = baseDraft.trim();
+    if (b && b !== p.baseUrl && b !== p.defaultBaseUrl) body.baseUrl = b;
+    return body;
+  };
+
+  const save = async () => {
+    const body = draftBody();
+    if (!Object.keys(body).length) {
+      setMsg({ kind: 'err', text: 'کلید، شناسه حساب یا آدرس پایه جدیدی وارد نشده است.' });
+      return;
+    }
+    setBusy('save');
+    setMsg(null);
+    try {
+      await saveProviderKey(p.id, body);
+      setKeyDraft('');
+      setAccountDraft('');
+      setMsg({ kind: 'ok', text: 'ذخیره شد. حالا «تست اتصال» را بزن تا همه مدل‌های این ارائه‌دهنده دریافت شوند.' });
+      await onRefresh();
+    } catch (e: any) {
+      setMsg({ kind: 'err', text: String(e?.message || e) });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const test = async () => {
+    setBusy('test');
+    setMsg(null);
+    try {
+      const res = await testProvider(p.id, draftBody());
+      if (!res.ok) throw new Error(res.error || 'اتصال ناموفق بود');
+      setMsg({
+        kind: 'ok',
+        text: `اتصال موفق ✓ — ${res.provider.modelCount} مدل دریافت شد (${res.provider.chatModelCount} مدل گفتگو).`,
+      });
+      setShowModels(true);
+      await onRefresh();
+    } catch (e: any) {
+      setMsg({ kind: 'err', text: String(e?.message || e) });
+      await onRefresh();
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const remove = async () => {
+    setBusy('delete');
+    setMsg(null);
+    try {
+      await deleteProviderKey(p.id);
+      setKeyDraft('');
+      setAccountDraft('');
+      setBaseDraft(p.defaultBaseUrl);
+      setMsg({ kind: 'ok', text: 'کلید حذف شد.' });
+      await onRefresh();
+    } catch (e: any) {
+      setMsg({ kind: 'err', text: String(e?.message || e) });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const healthErr = p.health && !p.health.ok ? p.health.error : null;
+
+  return (
+    <div className={`pcard ${p.configured ? 'configured' : ''}`}>
+      <div className="pcard-head" onClick={() => setOpen((o) => !o)}>
+        <div className="pc-logo">{p.fa.slice(0, 1)}</div>
+        <div className="pc-titles">
+          <div className="pc-name">
+            {p.fa}
+            <span className="pc-en">{p.name}</span>
+            {p.iranian && <span className="badge ir">ایرانی</span>}
+            <span className={`badge ${p.category}`}>{p.category === 'free' ? 'رایگان' : 'پولی'}</span>
+            {p.modelsLive && <span className="badge live">مدل‌ها زنده</span>}
+          </div>
+          <div className="pc-sub">{p.limits}</div>
+        </div>
+        <div className="pc-right">
+          {p.recommended && (
+            <span className="rec-chip" title={p.recommendReason}>
+              ★ {p.recommended}
+            </span>
+          )}
+          <span className="pc-meta">
+            <span className={`dot ${p.configured ? 'on' : ''}`} />
+            {p.configured ? `${p.chatModelCount || p.modelCount} مدل گفتگو` : 'پیکربندی نشده'}
+          </span>
+        </div>
+        <span className={`chev ${open ? 'open' : ''}`}>▾</span>
+      </div>
+
+      {open && (
+        <div className="pcard-body">
+          {p.recommended && (
+            <div className="rec-box">
+              <span className="star">★</span>
+              <div>
+                <b>پیشنهاد ما برای {p.fa}:</b> <span className="mono">{p.recommended}</span>
+                <div className="rec-reason">{p.recommendReason}</div>
+              </div>
+            </div>
+          )}
+
+          {p.needsAccountId && (
+            <div className="adv-box">
+              <label>شناسه حساب (Account ID)</label>
+              <div className="key-row">
+                <input
+                  className="input"
+                  dir="ltr"
+                  value={accountDraft}
+                  onChange={(e) => setAccountDraft(e.target.value)}
+                  placeholder={
+                    p.hasAccountId
+                      ? `ذخیره شده: ${p.accountIdMasked} — برای تغییر شناسه جدید را وارد کنید`
+                      : 'Account ID را اینجا بگذارید…'
+                  }
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <a className="btn link" href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">
+                  دریافت از داشبورد ↗
+                </a>
+              </div>
+              <div className="adv-note">
+                Account ID را از بخش Workers AI ← Use REST API در داشبورد کلادفلر کپی کنید. API key و Account ID جدا ذخیره می‌شوند.
+              </div>
+            </div>
+          )}
+
+          <div className="key-row">
+            <input
+              className="input"
+              type={showKey ? 'text' : 'password'}
+              value={keyDraft}
+              onChange={(e) => setKeyDraft(e.target.value)}
+              placeholder={
+                p.hasKey
+                  ? `ذخیره شده: ${p.keyMasked} — برای تغییر کلید جدید را وارد کنید`
+                  : p.noKey
+                  ? 'این ارائه‌دهنده به کلید نیاز ندارد (لوکال)'
+                  : 'کلید API را اینجا بگذارید…'
+              }
+              disabled={p.noKey}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {!p.noKey && (
+              <button className="btn" type="button" onClick={() => setShowKey((s) => !s)}>
+                {showKey ? 'پنهان' : 'نمایش'}
+              </button>
+            )}
+            <button className="btn primary" onClick={save} disabled={!!busy} type="button">
+              {busy === 'save' ? 'در حال ذخیره…' : 'ذخیره'}
+            </button>
+            <button className="btn" onClick={test} disabled={!!busy} type="button">
+              {busy === 'test' ? 'در حال تست…' : 'تست اتصال'}
+            </button>
+            <a className="btn link" href={p.keyUrl} target="_blank" rel="noreferrer">
+              دریافت کلید ↗
+            </a>
+            <a className="btn link subtle" href={p.docsUrl} target="_blank" rel="noreferrer">
+              مستندات ↗
+            </a>
+            {p.hasKey && !p.noKey && (
+              <button className="btn danger" onClick={remove} disabled={!!busy} type="button">
+                {busy === 'delete' ? '…' : 'حذف کلید'}
+              </button>
+            )}
+          </div>
+
+          <div className="adv-toggle">
+            <button className="link-btn" onClick={() => setAdvanced((a) => !a)} type="button">
+              {advanced ? 'بستن تنظیمات پیشرفته' : 'تنظیمات پیشرفته (آدرس پایه و جایگزین‌ها)'}
+            </button>
+          </div>
+          {advanced && (
+            <div className="adv-box">
+              <label>آدرس پایه (Base URL)</label>
+              <div className="key-row">
+                <input
+                  className="input"
+                  dir="ltr"
+                  value={baseDraft}
+                  onChange={(e) => setBaseDraft(e.target.value)}
+                  spellCheck={false}
+                />
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => setBaseDraft(p.defaultBaseUrl)}
+                  title="بازگشت به آدرس پیش‌فرض"
+                >
+                  پیش‌فرض
+                </button>
+              </div>
+              {p.altBaseUrls.length > 0 && (
+                <div className="alt-urls">
+                  آدرس‌های جایگزین:{' '}
+                  {p.altBaseUrls.map((u) => (
+                    <button key={u} className="url-chip" type="button" onClick={() => setBaseDraft(u)}>
+                      {u}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {p.defaultBaseUrl.includes('{account_id}') && (
+                <div className="adv-note">
+                  لازم نیست <span className="mono">{'{account_id}'}</span> را دستی در آدرس عوض کنید؛ شناسه حساب (Account ID) را در فیلد بالا وارد کنید تا خودکار جایگزین شود.
+                </div>
+              )}
+            </div>
+          )}
+
+          {msg && <div className={`pmsg ${msg.kind}`}>{msg.text}</div>}
+          {!msg && healthErr && <div className="pmsg err">آخرین خطای تست: {healthErr}</div>}
+
+          {p.cooldowns.length > 0 && (
+            <div className="cool-list">
+              {p.cooldowns.map((c) => (
+                <span className="cool" key={c.model}>
+                  ⏳ {c.model === '*' ? 'همه مدل‌ها' : c.model}: {c.label}
+                  {c.remainingMs ? ` (${fmtRemaining(c.remainingMs)})` : ''}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div>
+            <div className="models-head">
+              <div>
+                <b>همه مدل‌های {p.fa}</b>{' '}
+                <span className="count-badge">{p.modelCount} مدل</span>{' '}
+                <span className="models-src">
+                  {p.modelsLive
+                    ? 'دریافت زنده از /models ارائه‌دهنده'
+                    : 'فهرست پیش‌فرض — برای دریافت همه مدل‌ها کلید را ذخیره و تست اتصال را بزنید'}
+                </span>
+              </div>
+              {p.models.length > 12 && (
+                <button className="btn" type="button" onClick={() => setShowModels((s) => !s)}>
+                  {showModels ? 'بستن فهرست' : `نمایش ${p.modelCount} مدل`}
+                </button>
+              )}
+            </div>
+
+            {showModels && (
+              <>
+                {p.models.length > 12 && (
+                  <input
+                    className="input models-search"
+                    value={modelQuery}
+                    onChange={(e) => setModelQuery(e.target.value)}
+                    placeholder="جستجوی مدل…"
+                  />
+                )}
+                <div className="models-list">
+                  {filteredModels.length === 0 && <div className="empty-row">مدلی با این نام پیدا نشد.</div>}
+                  {filteredModels.map((m) => {
+                    const cool = p.cooldowns.find((c) => c.model === m.id || c.model === '*');
+                    return (
+                      <div className={`model-row ${m.recommended ? 'rec-row' : ''}`} key={m.id}>
+                        <span className={`tier t-${m.tier}`}>{m.tier}</span>
+                        <span className="m-id">
+                          {m.id}
+                          {m.recommended && <span className="star"> ★ پیشنهادی</span>}
+                        </span>
+                        <span className="m-caps">
+                          {m.caps
+                            .filter((c) => c !== 'chat')
+                            .map((c) => (
+                              <span className="cap" key={c}>
+                                {CAP_LABELS[c] || c}
+                              </span>
+                            ))}
+                          {!m.chat && <span className="cap off">غیرگفتگو</span>}
+                        </span>
+                        {cool && <span className="cool">⏳ {cool.label}</span>}
+                        <span className="m-score" title="امتیاز قدرت مدل">
+                          {m.score}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            {!showModels && p.models.length <= 12 && (
+              <div className="models-list compact">
+                {p.models.map((m) => {
+                  const cool = p.cooldowns.find((c) => c.model === m.id || c.model === '*');
+                  return (
+                    <div className={`model-row ${m.recommended ? 'rec-row' : ''}`} key={m.id}>
+                      <span className={`tier t-${m.tier}`}>{m.tier}</span>
+                      <span className="m-id">
+                        {m.id}
+                        {m.recommended && <span className="star"> ★ پیشنهادی</span>}
+                      </span>
+                      <span className="m-caps">
+                        {m.caps
+                          .filter((c) => c !== 'chat')
+                          .map((c) => (
+                            <span className="cap" key={c}>
+                              {CAP_LABELS[c] || c}
+                            </span>
+                          ))}
+                      </span>
+                      {cool && <span className="cool">⏳ {cool.label}</span>}
+                      <span className="m-score">{m.score}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function ApiCenter({ providers, routerState, onRefresh }: Props) {
+  const [tab, setTab] = useState<'free' | 'paid'>('free');
+  const [query, setQuery] = useState('');
+  const [iranOnly, setIranOnly] = useState(false);
+
+  const freeCount = providers.filter((p) => p.category === 'free').length;
+  const paidCount = providers.filter((p) => p.category === 'paid').length;
+  const configuredCount = providers.filter((p) => p.configured).length;
+
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return providers
+      .filter((p) => p.category === tab)
+      .filter((p) => (iranOnly ? p.iranian : true))
+      .filter((p) => {
+        if (!q) return true;
+        return (
+          p.fa.toLowerCase().includes(q) ||
+          p.name.toLowerCase().includes(q) ||
+          p.id.toLowerCase().includes(q) ||
+          (p.recommended || '').toLowerCase().includes(q) ||
+          p.models.some((m) => m.id.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => Number(b.configured) - Number(a.configured) || (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0));
+  }, [providers, tab, query, iranOnly]);
+
+  const cooldowns = routerState?.cooldowns || [];
+
+  return (
+    <div className="api-page">
+      <div className="api-inner">
+        <div className="api-head">
+          <div>
+            <h1>مرکز API</h1>
+            <p>
+              ۱۰۰ ارائه‌دهنده رایگان و ۲۲ ارائه‌دهنده پولی (شامل ۱۲ سرویس ایرانی) اینجاست. کلید را بگذار؛ پرواز همه
+              مدل‌های هر ارائه‌دهنده را می‌گیرد، بر اساس قدرت رتبه‌بندی می‌کند و در صورت رسیدن به محدودیت نرخ،
+              بلافاصله مدل بعدی را امتحان می‌کند.
+            </p>
+          </div>
+          <div className="api-stats">
+            <div className="api-stat">
+              <b>{configuredCount}</b>
+              <span>ارائه‌دهنده فعال</span>
+            </div>
+            <div className="api-stat">
+              <b>{freeCount}</b>
+              <span>ارائه‌دهنده رایگان</span>
+            </div>
+            <div className="api-stat">
+              <b>{providers.reduce((s, p) => s + (p.configured ? p.chatModelCount : 0), 0)}</b>
+              <span>مدل آماده</span>
+            </div>
+            <div className="api-stat">
+              <b>{providers.reduce((s, p) => s + p.modelCount, 0)}</b>
+              <span>کل مدل‌ها</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="steps">
+          <div className="step">
+            <span className="step-n">۱</span>
+            <div>
+              <b>کلید بگیر</b>
+              <div>روی «دریافت کلید» هر ارائه‌دهنده بزن و در سایتش ثبت‌نام کن.</div>
+            </div>
+          </div>
+          <div className="step">
+            <span className="step-n">۲</span>
+            <div>
+              <b>کلید را بگذار</b>
+              <div>کلید را در کادر همان ارائه‌دهنده وارد کن و «ذخیره» و «تست اتصال» را بزن.</div>
+            </div>
+          </div>
+          <div className="step">
+            <span className="step-n">۳</span>
+            <div>
+              <b>پرواز خودکار</b>
+              <div>قوی‌ترین مدل‌ها اول می‌روند؛ با محدودیت نرخ، سریع به مدل بعدی سوییچ می‌شود.</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="panel chain-panel">
+          <div className="panel-title">زنجیره مسیریابی فعلی (بر اساس قدرت مدل‌ها)</div>
+          {routerState?.topCandidates?.length ? (
+            <div className="chain">
+              {routerState.topCandidates.map((c, i) => (
+                <span key={`${c.providerId}::${c.model}`} className="chain-item">
+                  {i > 0 && <span className="chain-arrow">←</span>}
+                  <span className={`chain-chip ${c.free ? 'free' : ''}`} title={`امتیاز قدرت ${c.score}`}>
+                    <b>{c.score}</b>
+                    <span>
+                      {c.provider} / <span className="mono">{c.model}</span>
+                    </span>
+                  </span>
+                </span>
+              ))}
+              {routerState.candidateCount && routerState.candidateCount > routerState.topCandidates.length ? (
+                <span className="chain-more">+ {routerState.candidateCount - routerState.topCandidates.length} مدل دیگر در صف</span>
+              ) : null}
+            </div>
+          ) : (
+            <div className="chain-empty">
+              هنوز کلیدی اضافه نشده. یکی از ۱۰۰ ارائه‌دهنده رایگان (مثل Groq، Google AI Studio یا Ollama) را اضافه کن تا زنجیره فعال شود.
+            </div>
+          )}
+          {cooldowns.length > 0 && (
+            <div className="cool-panel">
+              <span className="cool-panel-title">مدل‌های در محدودیت:</span>
+              {cooldowns.map((c) => (
+                <span className="cool" key={`${c.providerId}::${c.model}`}>
+                  ⏳ {c.providerId} / {c.model === '*' ? 'همه مدل‌ها' : c.model}: {c.label}
+                  {c.remainingMs ? ` (${fmtRemaining(c.remainingMs)})` : ''}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="tabs-row">
+          <div className="tabs">
+            <button className={`tab ${tab === 'free' ? 'active' : ''}`} onClick={() => setTab('free')} type="button">
+              رایگان <span className="tab-count">{freeCount}</span>
+            </button>
+            <button className={`tab ${tab === 'paid' ? 'active' : ''}`} onClick={() => setTab('paid')} type="button">
+              پولی (شامل ایرانی) <span className="tab-count">{paidCount}</span>
+            </button>
+          </div>
+          <input
+            className="input search"
+            placeholder="جستجوی ارائه‌دهنده یا مدل…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+
+        {tab === 'paid' && (
+          <div className="filter-row">
+            <label className="check-label">
+              <input type="checkbox" checked={iranOnly} onChange={(e) => setIranOnly(e.target.checked)} />
+              فقط ارائه‌دهنده‌های ایرانی
+            </label>
+          </div>
+        )}
+
+        <div className="pcards">
+          {list.map((p) => (
+            <ProviderCard key={p.id} p={p} onRefresh={onRefresh} />
+          ))}
+          {list.length === 0 && (
+            <div className="empty-row big">موردی با این فیلتر پیدا نشد.</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

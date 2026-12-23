@@ -1,0 +1,17 @@
+# dependencies
+node_modules/
+
+# build output and packaged apps
+dist/
+release/
+build/icon.ico
+
+# local runtime data: API keys, model stats, user files
+server/data/
+server/workspace/
+
+# local tooling / logs
+.freebuff/
+*.log
+.env
+.env.*
