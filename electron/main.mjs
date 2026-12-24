@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, screen, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,6 +13,10 @@ process.env.PORT = String(PORT);
 process.env.PARVAZ_DESKTOP = '1';
 
 let win = null;
+let pill = null;
+let overlays = [];
+let overlayShown = false;
+let controlTimer = null;
 
 function copyDir(src, dst) {
   try {
@@ -81,6 +85,112 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// --------------------- Control overlay (soft orange tint) ---------------------
+function overlayHtml() {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none}
+    .tint{position:fixed;inset:0;background:rgba(255,122,26,0.075);box-shadow:inset 0 0 0 2px rgba(255,122,26,0.35)}
+  </style></head><body><div class="tint"></div></body></html>`;
+}
+
+function buildOverlays() {
+  for (const o of overlays) {
+    try {
+      o.destroy();
+    } catch {}
+  }
+  overlays = [];
+  const html = overlayHtml();
+  for (const disp of screen.getAllDisplays()) {
+    const o = new BrowserWindow({
+      x: disp.bounds.x,
+      y: disp.bounds.y,
+      width: disp.bounds.width,
+      height: disp.bounds.height,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      focusable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      show: false,
+      backgroundColor: '#00000000',
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    try {
+      o.setIgnoreMouseEvents(true);
+      o.setAlwaysOnTop(true, 'screen-saver');
+      o.setVisibleOnAllWorkspaces(true);
+      o.setContentProtection(true);
+      o.setFocusable(false);
+    } catch {}
+    o.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    overlays.push(o);
+  }
+}
+
+function startControlWatch(dataDir) {
+  const file = path.join(dataDir, 'control.json');
+  controlTimer = setInterval(() => {
+    let active = false;
+    try {
+      const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+      active = !!j.active && Date.now() < Number(j.until || 0);
+    } catch {}
+    if (active === overlayShown) return;
+    overlayShown = active;
+    for (const o of overlays) {
+      try {
+        if (active) o.showInactive();
+        else o.hide();
+      } catch {}
+    }
+  }, 120);
+}
+
+// Small always-on-top status pill at the bottom of the screen.
+function createPill() {
+  if (process.env.PARVAZ_CAPTURE) return;
+  const disp = screen.getPrimaryDisplay();
+  const w = 470;
+  const h = 78;
+  const x = Math.round(disp.workArea.x + (disp.workArea.width - w) / 2);
+  const y = Math.round(disp.workArea.y + disp.workArea.height - h - 12);
+  pill = new BrowserWindow({
+    width: w,
+    height: h,
+    x,
+    y,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: false,
+    hasShadow: false,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  try {
+    pill.setAlwaysOnTop(true, 'screen-saver');
+    pill.setVisibleOnAllWorkspaces(true);
+    pill.setContentProtection(true);
+  } catch {}
+  pill.loadURL(BASE + '/?pill=1');
+  pill.once('ready-to-show', () => pill?.showInactive());
+  pill.on('closed', () => {
+    pill = null;
+  });
+}
+
 function createWindow() {
   const iconPath = path.join(root, 'build', 'icon.png');
   win = new BrowserWindow({
@@ -110,13 +220,13 @@ function createWindow() {
           try {
             await win.webContents.executeJavaScript(`
               (() => {
-                const ta = document.querySelector('.composer textarea');
+                const ta = document.querySelector('.composer2 textarea') || document.querySelector('textarea');
                 if (!ta) return false;
                 const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
                 setter.call(ta, ${JSON.stringify(sendText)});
                 ta.dispatchEvent(new Event('input', { bubbles: true }));
                 setTimeout(() => {
-                  const btn = document.querySelector('.send-btn');
+                  const btn = document.querySelector('.send2') || document.querySelector('.send-btn');
                   if (btn) btn.click();
                 }, 250);
                 return true;
@@ -144,6 +254,19 @@ function createWindow() {
   });
   win.on('closed', () => {
     win = null;
+    if (pill) {
+      try {
+        pill.destroy();
+      } catch {}
+      pill = null;
+    }
+    if (controlTimer) clearInterval(controlTimer);
+    for (const o of overlays) {
+      try {
+        o.destroy();
+      } catch {}
+    }
+    overlays = [];
   });
   win.loadURL(BASE);
 }
@@ -186,7 +309,14 @@ async function boot() {
     app.quit();
     return;
   }
+  const dataDir = process.env.PARVAZ_DATA_DIR || path.join(root, 'server', 'data');
+  buildOverlays();
+  startControlWatch(dataDir);
+  screen.on('display-added', buildOverlays);
+  screen.on('display-removed', buildOverlays);
+  screen.on('display-metrics-changed', buildOverlays);
   createWindow();
+  createPill();
 }
 
 const gotLock = app.requestSingleInstanceLock();

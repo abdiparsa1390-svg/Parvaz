@@ -152,8 +152,8 @@ export class VoiceDictation {
         this.speechChunks.push(new Float32Array(data));
         this.speechSamples += data.length;
         this.silenceMs = 0;
-        // Hard limit per segment (~12s) so long speech is split.
-        if (this.speechSamples / inRate > 12) {
+        // Hard limit per segment (~15s) so long speech is split.
+        if (this.speechSamples / inRate > 15) {
           this.flushSegment(inRate, outRate);
         }
       } else {
@@ -162,11 +162,11 @@ export class VoiceDictation {
         if (this.speaking) {
           this.silenceMs += frameMs;
           // Keep a little trailing audio for natural endings.
-          if (this.silenceMs < 500) {
+          if (this.silenceMs < 360) {
             this.speechChunks.push(new Float32Array(data));
             this.speechSamples += data.length;
           }
-          if (this.silenceMs >= 750) {
+          if (this.silenceMs >= 520) {
             this.flushSegment(inRate, outRate);
           }
         }
@@ -182,7 +182,7 @@ export class VoiceDictation {
     this.speechSamples = 0;
     this.silenceMs = 0;
     const seconds = total / inRate;
-    if (seconds < 0.32 || !chunks.length) return;
+    if (seconds < 0.22 || !chunks.length) return;
     const merged = new Float32Array(total);
     let off = 0;
     for (const c of chunks) {

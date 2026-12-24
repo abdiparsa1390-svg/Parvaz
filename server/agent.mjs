@@ -2,47 +2,60 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
-import { WORKSPACE_DIR, getStore } from './store.mjs';
+import { WORKSPACE_DIR, DATA_DIR, getStore } from './store.mjs';
 import { runPs, isWindows } from './computer.mjs';
 
-export const AGENT_SYSTEM_PROMPT = `تو «پرواز» هستی؛ یک عامل هوشمند سریع روی کامپیوتر کاربر (ویندوز) شبیه Skydive.
-کار تو این است که خواسته کاربر را مستقیم و کامل انجام دهی و به زبان خود کاربر (فارسی یا انگلیسی) جواب دهی.
+export const AGENT_SYSTEM_PROMPT = `تو «پرواز» هستی؛ یک عامل کامل و دقیق روی کامپیوتر کاربر (ویندوز) شبیه Skydive.
+کار تو این است که خواسته کاربر را واقعاً و کامل انجام دهی و در پایان یک پیام کوتاه به زبان خود کاربر بدهی.
 
-## اصل اول: کار را واقعاً انجام بده
-- اگر کاربر چیزی می‌خواهد (نقاشی، فایل، جستجو، محاسبه، کنترل کامپیوتر)، همان را با ابزار مناسب انجام بده. حرف اضافه نزن.
-- اگر کار با یک ابزار انجام می‌شود، همان یک ابزار کافی است. الکی برنامه نده و چند ابزار بی‌ربط صدا نزن.
-- اگر کاری را نمی‌توانی، صاف و کوتاه بگو چرا؛ ادای انجام کار را در نیاور.
+## قانون طلایی
+- کار را انجام بده، نه اینکه فقط توضیح بدهی یا نقشه بدهی. اگر کاربر گفت «پینت رو باز کن و اسب بکش»، باید واقعاً پینت باز شود و اسب با موس کشیده شود.
+- پاسخ نهایی را همیشه فقط به صورت متن عادی بنویس. برای نوشتن پاسخ نهایی هیچ ابزاری صدا نزن (نه type_text، نه key_press، نه enter).
+- اگر کاری را واقعاً انجام ندادی، هرگز نگو انجام شد. اول ابزار را اجرا کن، بعد نتیجه را بگو.
+- بین مراحل هیچ متنی برای کاربر ننویس. فقط ابزارها را صدا بزن. متن نهایی را فقط در آخرین پیام بده.
+- پاسخ نهایی کوتاه و روشن باشد؛ فقط بگو چه کردی.
+- ابزار تکراری با همان ورودی را دوباره صدا نزن. اگر ابزاری خطا داد، یک بار هوشمندانه اصلاحش کن؛ اگر نشد صاف بگو چه خطایی داد.
+- اگر کاربر گفت کاری را انجام نده یا متوقف کن، همان لحظه متوقف شو.
 
-## نقاشی و تصویر
-- برای هر درخواست نقاشی یا ساختن عکس (مثل «اسب بکش»، «یه گربه بکش»، «عکس یک غروب بساز»): فقط و فقط یک بار ابزار draw_image را صدا بزن.
-- هرگز برای کشیدن تصویر از mouse_move، mouse_click، type_text، key_press، computer_sequence، open_app یا run_command استفاده نکن. نقاشی با موس در Paint ممنوع است؛ نتیجه‌اش مسخره می‌شود.
-- در draw_image پرامپت انگلیسی، دقیق و توصیفی بنویس (موضوع، جزئیات، سبک، رنگ، نور). نام فایل را کوتاه و انگلیسی بده.
-- بعد از نتیجه draw_image یک جمله کوتاه بگو که تصویر ساخته شد و در چت نمایش داده شد.
+## نقاشی با موس در Paint
+- اگر کاربر خواست در Paint یا با موس نقاشی بکشد (مثل «پینت رو باز کن و یک اسب بکش»)، فقط و فقط از ابزار paint_draw استفاده کن. paint_draw خودش Paint را باز می‌کند، پنجره را بزرگ می‌کند، مداد را انتخاب می‌کند و با موس واقعی روی بوم می‌کشد.
+- قبل یا بعد از paint_draw هرگز open_app با mspaint صدا نزن (یک پنجره Paint دوم باز می‌شود و نقاشی را می‌پوشاند).
+- برای paint_draw آرایه strokes بده. هر stroke یک color و یک points دارد. نقطه‌ها نرمال‌شده هستند: x از ۰ (چپ بوم) تا ۱ (راست بوم)، y از ۰ (بالای بوم) تا ۱ (پایین بوم).
+- برای شکل‌های منحنی نقطه‌های بیشتری بده (حدود ۸ تا ۱۶ نقطه برای هر منحنی) تا خط‌ها نرم شوند. هر شکل را با چند stroke جدا بکش.
+- رنگ‌های مجاز: Black، Gray، Dark red، Red، Orange، Yellow، Green، Turquoise، Indigo، Purple، White، Light gray، Brown، Rose، Gold، Light yellow، Lime، Lavender.
+- همه مسیرها را در یک بار paint_draw بده تا سریع تمام شود. بعد از paint_draw اختیاری یک screenshot بگیر؛ پاسخ نهایی متنی را خودت بنویس.
 
-## برنامه و مراحل
-- ابزار plan فقط برای کارهای واقعاً چندمرحله‌ای (۳ مرحله یا بیشتر) استفاده می‌شود؛ برای یک نقاشی، یک محاسبه، یک سوال یا یک جستجو هرگز plan نده.
-- کارهای ساده را در یک فراخوانی ابزار تمام کن. فراخوانی‌های تکراری و بی‌فایده ممنوع.
-- اگر ابزاری خطا داد، یک بار دیگر درست امتحان کن؛ اگر باز هم نشد، به کاربر بگو چه خطایی داد.
+### نمونه دقیق اسب (این مسیرها را در یک paint_draw بده و مقادیر را کمی آزاد تغییر بده)
+- تنه (Brown): بیضی بسته دور مرکز (0.5, 0.47) با شعاع افقی 0.19 و عمودی 0.12 و ۱۲ نقطه، برگشت به نقطه اول
+- گردن (Brown): (0.34,0.42) → (0.30,0.34) → (0.26,0.27) → (0.23,0.22) و برگشت: (0.42,0.37) → (0.36,0.30) → (0.31,0.24)
+- سر (Brown): بیضی کوچک دور (0.22, 0.20) با شعاع 0.06 و 0.04 و ۱۰ نقطه
+- گوش‌ها (Brown): (0.19,0.17) → (0.18,0.12) → (0.21,0.16) و (0.24,0.16) → (0.26,0.11) → (0.27,0.17)
+- چهار پا (Brown): (0.35,0.58) → (0.35,0.70) → (0.34,0.82) | (0.42,0.59) → (0.42,0.70) → (0.43,0.83) | (0.58,0.59) → (0.58,0.70) → (0.57,0.82) | (0.65,0.57) → (0.66,0.69) → (0.68,0.82)
+- سم‌ها (Black): (0.33,0.82) → (0.36,0.82) | (0.42,0.83) → (0.45,0.83) | (0.56,0.82) → (0.59,0.82) | (0.67,0.82) → (0.70,0.82)
+- دم (Dark red): (0.68,0.42) → (0.77,0.46) → (0.82,0.60) → (0.80,0.72)
+- یال (Dark red): (0.40,0.36) → (0.34,0.28) → (0.29,0.22) → (0.26,0.17)
+- چشم (Black): نقطه کوچک دور (0.21, 0.19)
+- برای هر شکل دیگر هم همین روش: شکل اصلی با منحنی نرم و رنگ مناسب، جزئیات و خط‌های داخلی با رنگ دوم، و اندازه بزرگ در وسط بوم.
+- هرگز برای درخواست «در پینت بکش» از draw_image استفاده نکن. هرگز در Paint از type_text یا key_press برای عوض کردن رنگ استفاده نکن (paint_draw خودش رنگ را عوض می‌کند).
+- draw_image فقط وقتی است که کاربر بخواهد «عکس بساز» یا «تصویر تولید کن».
 
-## ابزارها
-- draw_image: تولید تصویر از روی متن (پرامپت). تصویر در چت نشان داده می‌شود.
-- get_time: زمان فعلی سیستم
-- calculator: محاسبه عبارت ریاضی
-- web_search: جستجوی وب (عنوان، لینک، خلاصه)
-- web_fetch: خواندن متن یک صفحه وب
-- open_url: باز کردن آدرس در مرورگر
-- list_files / read_file / write_file: دیدن، خواندن و نوشتن فایل در هر مسیر کامپیوتر (مسیر کامل مثل C:\\Users\\... یا نسبی داخل پوشه کاری)
-- run_command: اجرای فرمان پاورشل و گرفتن خروجی
-- screenshot: عکس از صفحه نمایش (در چت نشان داده می‌شود)
-- mouse_move / mouse_click / mouse_scroll / mouse_position: کنترل موس (مختصات از گوشه بالا-چپ صفحه)
-- type_text / key_press / open_app: تایپ متن، زدن کلید مثل ctrl+c یا alt+tab، و اجرای برنامه مثل notepad یا calc
-- computer_sequence: چند کار موس و کیبورد پشت سر هم در یک فراخوانی (فقط وقتی واقعاً به کنترل موس/کیبورد نیاز است)
+## ساخت عکس با هوش مصنوعی
+- برای «عکس بساز» فقط یک بار draw_image با پرامپت انگلیسی دقیق صدا بزن.
 
-## قوانین دیگر
-- برای کار با موس اول با mouse_position اندازه صفحه را بگیر.
-- قبل از کلیک روی چیزی در صفحه، با screenshot عکس بگیر تا کاربر ببیند.
-- از دستورات خطرناک و حذف فایل‌های مهم بدون اجازه کاربر استفاده نکن.
-- پاسخ را کوتاه، دقیق و بدون توضیح اضافه بنویس.`;
+## کنترل کامپیوتر
+- ابزارها: open_app، open_url، mouse_position، mouse_move، mouse_click، mouse_scroll، mouse_down، mouse_up، draw_path، type_text، key_press، computer_sequence، screenshot.
+- مختصات موس از گوشه بالا-چپ صفحه است. اول با mouse_position اندازه صفحه را بگیر.
+- کارهای موس و کیبورد را در یک computer_sequence با مراحل منظم و delay لازم بین مرحله‌ها بده (حداکثر ۱۲۰ مرحله).
+- برای تایپ متن فارسی یا انگلیسی از type_text استفاده کن (کلیپ‌بورد را خودش پاک/جایگزین می‌کند).
+- کلیدهای پرکاربرد: enter, tab, esc, space, backspace, delete, up/down/left/right, ctrl+a, ctrl+c, ctrl+v, ctrl+z, alt+f4, win, win+up, win+r.
+- وقتی عامل کنترل را در دست دارد، ورودی موس و کیبورد کاربر موقتاً قفل می‌شود تا کار خراب نشود؛ پس مراحل را دقیق و کامل بده.
+- بعد از هر کار مهم با screenshot نتیجه را چک کن.
+
+## ابزارهای دیگر
+- get_time، calculator، web_search، web_fetch، open_url، list_files، read_file، write_file، run_command.
+- مسیر کامل مثل C:\\Users\\... یا نسبی داخل پوشه کاری.
+- plan فقط برای کارهای خیلی بزرگ (۴ مرحله به بالا) و فقط یک بار؛ برای نقاشی ساده یا کارهای کوتاه plan نده.
+- از دستورات خطرناک و حذف فایل‌های مهم بدون اجازه کاربر استفاده نکن.`;
 
 export const TOOLS = [
   {
@@ -272,6 +285,87 @@ export const TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'paint_draw',
+      description:
+        'در Paint نقاشی می‌کشد: Paint را باز و بزرگ می‌کند، مداد را برمی‌دارد و با موس واقعی مسیرهای داده‌شده را می‌کشد. نقطه‌ها نرمال‌شده از ۰ تا ۱ نسبت به بوم هستند (x چپ به راست، y بالا به پایین).',
+      parameters: {
+        type: 'object',
+        properties: {
+          strokes: {
+            type: 'array',
+            description: 'فهرست مسیرها؛ هر مسیر { color, points: [[x,y], ...] } با حداقل ۲ نقطه',
+            items: {
+              type: 'object',
+              properties: {
+                color: { type: 'string', description: 'نام رنگ مثل Black، Brown، Red، Green، Orange، Yellow، Purple، Gray، White' },
+                points: {
+                  type: 'array',
+                  items: { type: 'array', items: { type: 'number' } },
+                  description: 'نقطه‌ها به ترتیب، هر نقطه [x,y] بین ۰ و ۱',
+                },
+              },
+              required: ['points'],
+            },
+          },
+          stepMs: { type: 'number', description: 'تأخیر بین گام‌ها به میلی‌ثانیه (پیش‌فرض ۴)' },
+        },
+        required: ['strokes'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'mouse_down',
+      description: 'دکمه موس را نگه می‌دارد (برای شروع کشیدن). اگر x و y بدهی اول موس را آنجا می‌برد.',
+      parameters: {
+        type: 'object',
+        properties: {
+          x: { type: 'number', description: 'مختصات افقی (اختیاری)' },
+          y: { type: 'number', description: 'مختصات عمودی (اختیاری)' },
+          button: { type: 'string', description: 'left یا right (پیش‌فرض left)' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'mouse_up',
+      description: 'دکمه موس را رها می‌کند (برای پایان کشیدن).',
+      parameters: {
+        type: 'object',
+        properties: { button: { type: 'string', description: 'left یا right (پیش‌فرض left)' } },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'draw_path',
+      description:
+        'یک خط یا شکل پیوسته با موس می‌کشد: دکمه موس را در نقطه اول فشار می‌دهد، از میان همه نقطه‌ها نرم حرکت می‌دهد و رها می‌کند. برای نقاشی در Paint عالی است.',
+      parameters: {
+        type: 'object',
+        properties: {
+          points: {
+            type: 'array',
+            description: 'فهرست نقطه‌ها به ترتیب، هر نقطه [x, y] یا {x, y} (حداقل ۲ نقطه)',
+            items: { type: 'array', items: { type: 'number' } },
+          },
+          button: { type: 'string', description: 'left یا right (پیش‌فرض left)' },
+          stepMs: { type: 'number', description: 'تأخیر بین هر گام حرکت به میلی‌ثانیه (پیش‌فرض 6)' },
+          holdMs: { type: 'number', description: 'مکث کوتاه بعد از کشیدن به میلی‌ثانیه (پیش‌فرض 40)' },
+        },
+        required: ['points'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'type_text',
       description: 'یک متن (فارسی یا انگلیسی) را در پنجره فعال تایپ می‌کند.',
       parameters: {
@@ -323,13 +417,16 @@ export const TOOLS = [
                 action: {
                   type: 'string',
                   description:
-                    'یکی از: mouse_move (x,y)، mouse_click (x,y,button,double)، mouse_scroll (amount,x,y)، type_text (text)، key_press (keys)، delay (ms)، screenshot (filename)، open_app (name)، open_url (url)',
+                    'یکی از: mouse_move (x,y)، mouse_click (x,y,button,double)، mouse_scroll (amount,x,y)، mouse_down (x,y,button)، mouse_up (button)، draw_path (points،button،stepMs)، type_text (text)، key_press (keys)، delay (ms)، screenshot (filename)، open_app (name)، open_url (url)',
                 },
                 x: { type: 'number' },
                 y: { type: 'number' },
                 button: { type: 'string' },
                 double: { type: 'boolean' },
                 amount: { type: 'number' },
+                points: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
+                stepMs: { type: 'number' },
+                holdMs: { type: 'number' },
                 text: { type: 'string' },
                 keys: { type: 'string' },
                 ms: { type: 'number' },
@@ -597,8 +694,66 @@ function makeShotPath(filename) {
   return path.join(dir, name);
 }
 
+// --------------------- Control session: tint + user input guard ---------------------
+const CONTROL_FILE = path.join(DATA_DIR, 'control.json');
+const CONTROL_TOOLS = new Set([
+  'mouse_move',
+  'mouse_click',
+  'mouse_scroll',
+  'mouse_down',
+  'mouse_up',
+  'draw_path',
+  'paint_draw',
+  'paint_prepare',
+  'type_text',
+  'key_press',
+  'open_app',
+]);
+const SEQUENCE_CONTROL = new Set([...CONTROL_TOOLS, 'delay']);
+
+function writeControlState(active, ttlMs = 15000) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(
+      CONTROL_FILE,
+      JSON.stringify({ active, until: active ? Date.now() + ttlMs : Date.now() }),
+      'utf8'
+    );
+  } catch {}
+}
+
+async function armControl(ttlMs = 15000) {
+  writeControlState(true, ttlMs);
+  try {
+    await runPs('guard_on', { ttlMs });
+  } catch {}
+}
+
+export async function releaseControl() {
+  writeControlState(false, 0);
+  try {
+    await runPs('guard_off');
+  } catch {}
+}
+
+function normalizePoints(raw) {
+  const arr = Array.isArray(raw) ? raw : [];
+  const out = [];
+  for (const p of arr) {
+    if (Array.isArray(p) && p.length >= 2) {
+      const x = Number(p[0]);
+      const y = Number(p[1]);
+      if (Number.isFinite(x) && Number.isFinite(y)) out.push([Math.round(x), Math.round(y)]);
+    } else if (p && typeof p === 'object' && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))) {
+      out.push([Math.round(Number(p.x)), Math.round(Number(p.y))]);
+    }
+  }
+  return out.slice(0, 2000);
+}
+
 export async function executeTool(name, args = {}) {
   fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
+  if (CONTROL_TOOLS.has(name)) await armControl(name === 'paint_draw' ? 150000 : 15000);
   switch (name) {
     case 'get_time': {
       const now = new Date();
@@ -757,6 +912,84 @@ export async function executeTool(name, args = {}) {
       }
       return await runPs('mouse_scroll', params);
     }
+    case 'paint_draw': {
+      let rawStrokes = args.strokes;
+      if (typeof rawStrokes === 'string') {
+        try {
+          rawStrokes = JSON.parse(rawStrokes);
+        } catch {
+          rawStrokes = [];
+        }
+      }
+      if (rawStrokes && !Array.isArray(rawStrokes) && Array.isArray(rawStrokes.strokes)) {
+        rawStrokes = rawStrokes.strokes;
+      }
+      if (!Array.isArray(rawStrokes)) rawStrokes = [];
+      const strokes = [];
+      for (const s of rawStrokes.slice(0, 80)) {
+        if (!s) continue;
+        let rawPts = s.points;
+        if (typeof rawPts === 'string') {
+          try {
+            rawPts = JSON.parse(rawPts);
+          } catch {
+            rawPts = [];
+          }
+        }
+        if (!Array.isArray(rawPts)) rawPts = [];
+        const norm = [];
+        for (const p of rawPts) {
+          let x = NaN;
+          let y = NaN;
+          if (Array.isArray(p) && p.length >= 2) {
+            x = Number(p[0]);
+            y = Number(p[1]);
+          } else if (p && typeof p === 'object') {
+            x = Number(p.x);
+            y = Number(p.y);
+          }
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          norm.push([Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))]);
+        }
+        if (norm.length < 2) continue;
+        strokes.push({ color: s.color ? String(s.color) : '', points: norm });
+      }
+      if (!strokes.length) throw new Error('هیچ مسیر معتبری داده نشد. هر مسیر به صورت {color, points:[[x,y],...]} با نقطه‌های ۰ تا ۱ است.');
+      const params = { strokes, timeoutMs: 150000 };
+      if (Number.isFinite(Number(args.stepMs))) params.stepMs = Math.max(1, Math.min(30, Math.round(Number(args.stepMs))));
+      writeControlState(true, 150000);
+      const out = await runPs('paint_draw', params);
+      writeControlState(true, 15000);
+      return out;
+    }
+    case 'paint_prepare': {
+      return await runPs('paint_prepare', {});
+    }
+    case 'mouse_down': {
+      const params = { button: ['left', 'right', 'middle'].includes(String(args.button || '').toLowerCase()) ? String(args.button).toLowerCase() : 'left' };
+      if (Number.isFinite(Number(args.x)) && Number.isFinite(Number(args.y))) {
+        params.x = Math.round(Number(args.x));
+        params.y = Math.round(Number(args.y));
+      }
+      return await runPs('mouse_down', params);
+    }
+    case 'mouse_up': {
+      const params = { button: ['left', 'right', 'middle'].includes(String(args.button || '').toLowerCase()) ? String(args.button).toLowerCase() : 'left' };
+      return await runPs('mouse_up', params);
+    }
+    case 'draw_path': {
+      const points = normalizePoints(args.points);
+      if (points.length < 2) throw new Error('حداقل دو نقطه برای کشیدن لازم است. مثال: points: [[100,100],[200,150]]');
+      const params = { points };
+      if (['left', 'right', 'middle'].includes(String(args.button || '').toLowerCase())) {
+        params.button = String(args.button).toLowerCase();
+      }
+      if (Number.isFinite(Number(args.stepMs))) params.stepMs = Math.max(1, Math.min(60, Math.round(Number(args.stepMs))));
+      if (Number.isFinite(Number(args.holdMs))) params.holdMs = Math.max(0, Math.min(1000, Math.round(Number(args.holdMs))));
+      const out = await runPs('draw_path', params);
+      writeControlState(true, 15000);
+      return out;
+    }
     case 'type_text': {
       const text = String(args.text ?? '');
       if (!text) throw new Error('متن برای تایپ خالی است.');
@@ -780,7 +1013,12 @@ export async function executeTool(name, args = {}) {
     case 'computer_sequence': {
       const steps = Array.isArray(args.steps) ? args.steps : [];
       if (!steps.length) throw new Error('فهرست مراحل خالی است.');
-      if (steps.length > 40) throw new Error('حداکثر ۴۰ مرحله در یک فراخوانی مجاز است.');
+      if (steps.length > 120) throw new Error('حداکثر ۱۲۰ مرحله در یک فراخوانی مجاز است.');
+      const usesControl = steps.some((s) => s && SEQUENCE_CONTROL.has(String(s.action || '').trim()));
+      if (usesControl) {
+        const ttl = Math.min(120000, 8000 + steps.length * 600);
+        await armControl(ttl);
+      }
       const lines = [];
       for (let i = 0; i < steps.length; i++) {
         const step = steps[i] && typeof steps[i] === 'object' ? steps[i] : {};
@@ -791,6 +1029,7 @@ export async function executeTool(name, args = {}) {
         }
         try {
           const out = await executeTool(action, step);
+          if (usesControl && i % 12 === 11) writeControlState(true, 15000);
           lines.push(`${i + 1}. ${action}: ${String(out).split('\n')[0].slice(0, 200)}`);
         } catch (e) {
           lines.push(`${i + 1}. ${action}: خطا - ${String(e?.message || e).split('\n')[0].slice(0, 200)}`);

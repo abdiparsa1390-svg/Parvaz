@@ -83,6 +83,7 @@ function daemonRequest(action, params = {}) {
   return new Promise((resolve, reject) => {
     const child = startDaemon();
     const req = { resolve, reject, timer: null };
+    const timeoutMs = Math.max(30000, Number(params.timeoutMs) || 0);
     req.timer = setTimeout(() => {
       const i = pending.indexOf(req);
       if (i >= 0) pending.splice(i, 1);
@@ -90,7 +91,7 @@ function daemonRequest(action, params = {}) {
         child.kill();
       } catch {}
       reject(new Error('زمان اجرای فرمان کنترل کامپیوتر تمام شد.'));
-    }, 30000);
+    }, timeoutMs);
     pending.push(req);
     try {
       child.stdin.write(JSON.stringify({ action, ...params }) + '\n', 'utf8');

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PROVIDERS } from './providers.mjs';
-import { TOOLS, AGENT_SYSTEM_PROMPT, executeTool } from './agent.mjs';
+import { TOOLS, AGENT_SYSTEM_PROMPT, executeTool, releaseControl } from './agent.mjs';
 import { DATA_DIR } from './store.mjs';
 
 const STATS_FILE = path.join(DATA_DIR, 'model-stats.json');
@@ -64,13 +64,14 @@ export function recordModelFailure(providerId, model, fail) {
   saveStats();
 }
 
-// A model is demoted if its latest attempts failed (within the last 24h) or it never answered.
+// A model goes to the end of the queue only when it keeps failing (2 fails in a row),
+// or it never answered. One bad call after good answers must not demote a strong model.
 export function modelDemotion(providerId, model) {
   const stats = loadStats();
   const s = stats[statKey(providerId, model)];
   if (!s) return { demoted: false, reason: '', streak: 0, fail: 0, ok: 0 };
   const recentFail = s.lastFail && now() - s.lastFail < DEMOTE_WINDOW_MS;
-  const demoted = !!((s.streak || 0) > 0 && recentFail) || ((s.fail || 0) >= 2 && (s.ok || 0) === 0 && recentFail);
+  const demoted = !!(((s.streak || 0) >= 2 && recentFail) || ((s.fail || 0) >= 2 && (s.ok || 0) === 0 && recentFail));
   return {
     demoted,
     reason: demoted ? s.lastError || 'پاسخ نداد' : '',
@@ -863,7 +864,17 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
   let toolsDisabled = false;
   // Guard: a model must not repeat the exact same tool call over and over.
   const executedCalls = new Set();
-  const maxIterations = agent ? 8 : 1;
+  let toolCallsRun = 0;
+  let actionNudged = false;
+  const lastUserText = [...convo].reverse().find((m) => m.role === 'user')?.content || '';
+  const wantsAction =
+    /(بکش|بساز|باز کن|بازکن|بگیر|بنویس|پیدا کن|جستجو|جست و جو|ذخیره|اجرا|حذف|بخوان|ببر|کلیک|تایپ|کنترل|عکس|فایل|پینت|draw|paint|open|search|create|write|screenshot|click|type|delete|run)/i.test(
+      lastUserText
+    );
+  const ACTION_NUDGE =
+    'این پاسخ بدون اجرای هیچ ابزاری بود و هنوز کاری انجام نشده است. خواسته کاربر را همین حالا با ابزارهای موجود واقعاً انجام بده ' +
+    '(مثلاً برای نقاشی در Paint از paint_draw استفاده کن) و بعد پاسخ نهایی کوتاه بده. اگر واقعاً نیازی به ابزار نیست، فقط پاسخ درست را بده.';
+  const maxIterations = agent ? 12 : 1;
 
   for (let iter = 0; iter < maxIterations; iter++) {
     const candidates = buildCandidates(store, iter === 0 ? preferred : null);
@@ -873,6 +884,7 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
         message:
           'هیچ مدل قابل استفاده‌ای پیدا نشد. یک کلید API در «مرکز API» اضافه کنید، یا کمی صبر کنید تا محدودیت نرخ تمام شود.',
       });
+      await releaseControl();
       return;
     }
     let chosen = null;
@@ -900,7 +912,7 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
         gotAny = true;
         emit({ type: 'delta', text: t });
       };
-      const onReasoning = (t) => emit({ type: 'reasoning', text: t });
+      const onReasoning = undefined;
       try {
         try {
           result = await callUpstreamChat({
@@ -969,6 +981,7 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
         type: 'error',
         message: `همه مدل‌های در دسترس ناموفق بودند یا به محدودیت خوردند. ${detail ? 'آخرین تلاش‌ها: ' + detail : ''}`,
       });
+      await releaseControl();
       return;
     }
 
@@ -1004,7 +1017,17 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
         if (tc.name === 'open_url' && args.url) emit({ type: 'open_url', url: String(args.url) });
         emit({ type: 'tool_result', name: tc.name, result: String(out).slice(0, 3000) });
         convo.push({ role: 'tool', tool_call_id: tc.id, name: tc.name, content: String(out) });
+        toolCallsRun++;
       }
+      continue;
+    }
+
+    // The model answered without using any tool for an action request: ask it once to act.
+    if (agent && tools && !toolsDisabled && toolCallsRun === 0 && wantsAction && !actionNudged) {
+      actionNudged = true;
+      convo.push({ role: 'assistant', content: result.text || '' });
+      convo.push({ role: 'user', content: ACTION_NUDGE });
+      emit({ type: 'reset' });
       continue;
     }
 
@@ -1016,10 +1039,12 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
       score: chosen.score,
       usage: result.usage || null,
     });
+    await releaseControl();
     return;
   }
 
   emit({ type: 'done', note: 'حداکثر تعداد مراحل اجرا شد.' });
+  await releaseControl();
 }
 
 // ----------------------------- Speech to text -----------------------------
