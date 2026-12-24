@@ -759,3 +759,29 @@ html[dir='rtl'] .m-model {
   border-color: var(--m-accent);
   color: #1a0d02;
 }
+
+/* API center tidy model list */
+.models-more {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-top: 1px solid var(--m-line);
+  background: rgba(255, 122, 26, 0.07);
+  color: #ffb27a;
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.models-more:hover {
+  background: rgba(255, 122, 26, 0.14);
+}
+.models-list.compact {
+  max-height: none;
+}
+.api-page .pcards {
+  gap: 8px;
+}
+.api-page .model-row {
+  background: transparent;
+}

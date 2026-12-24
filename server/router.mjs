@@ -1084,13 +1084,6 @@ export async function transcribe({ audioBase64, mime, language, store }) {
       form.append('model', model);
       form.append('response_format', 'json');
       if (language === 'fa' || language === 'en') form.append('language', language);
-      else {
-        // Mixed Persian + English speech: detect language automatically.
-        form.append(
-          'prompt',
-          'The speaker may mix Persian (Farsi) and English in one sentence. Transcribe exactly what is said in the original language; write Persian words in Persian script and English words in Latin script.'
-        );
-      }
       try {
         const headers = {};
         if (key) {
@@ -1114,8 +1107,10 @@ export async function transcribe({ audioBase64, mime, language, store }) {
           continue;
         }
         const j = await res.json();
-        if (j.text) {
-          return { text: String(j.text).trim(), providerId: p.id, provider: p.fa || p.name, model };
+        const text = String(j.text || '').trim();
+        // Whisper can echo a prompt or return junk for silence. Send it only when it looks like real speech.
+        if (text && !/^(thank you\.?|thanks for watching\.?|you\.?|bye\.?|the end\.?|\.+|\\s*)$/i.test(text)) {
+          return { text, providerId: p.id, provider: p.fa || p.name, model };
         }
       } catch (e) {
         errors.push(`${p.id}/${model}: ${e?.message || e}`);

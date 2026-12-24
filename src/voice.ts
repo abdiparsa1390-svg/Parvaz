@@ -54,18 +54,16 @@ function downsample(input: Float32Array, from: number, to: number) {
   if (to >= from) return input;
   const ratio = from / to;
   const out = new Float32Array(Math.max(1, Math.floor(input.length / ratio)));
-  let i = 0;
-  let o = 0;
-  while (o < out.length) {
-    const start = Math.floor(i * ratio);
+  for (let o = 0; o < out.length; o++) {
+    const start = Math.floor(o * ratio);
+    const end = Math.min(input.length, Math.floor((o + 1) * ratio));
     let sum = 0;
     let n = 0;
-    while (i < Math.floor((o + 1) * ratio) && i < input.length) {
-      sum += input[i++];
+    for (let i = start; i < end; i++) {
+      sum += input[i];
       n++;
     }
-    out[o++] = sum / Math.max(1, n);
-    i = Math.max(start + 1, i);
+    out[o] = n ? sum / n : 0;
   }
   return out;
 }
@@ -86,6 +84,9 @@ export class VoiceDictation {
   private speechSamples = 0;
   private silenceMs = 0;
   private sending = 0;
+  private preroll: Float32Array[] = [];
+  private prerollSamples = 0;
+  private voicedMs = 0;
   private chain: Promise<void> = Promise.resolve();
 
   get running() {
@@ -127,7 +128,12 @@ export class VoiceDictation {
     this.speechChunks = [];
     this.speechSamples = 0;
     this.silenceMs = 0;
+    this.preroll = [];
+    this.prerollSamples = 0;
     this.floor = 0.012;
+    try {
+      await ctx.resume();
+    } catch {}
     this.cb.onStatus?.('گوش می‌دهم… فارسی یا انگلیسی حرف بزن');
 
     processor.onaudioprocess = (ev) => {
@@ -139,18 +145,23 @@ export class VoiceDictation {
       const level = Math.min(1, rms * 14);
       this.cb.onLevel?.(level);
 
-      const threshold = Math.max(0.016, this.floor * 3.2);
+      const threshold = Math.max(0.01, this.floor * 2.4);
       const frameMs = (data.length / inRate) * 1000;
 
       if (rms > threshold) {
         if (!this.speaking) {
           this.speaking = true;
-          this.speechChunks = [];
-          this.speechSamples = 0;
+          // Start with a short pre-roll so the first syllable is not cut off.
+          this.speechChunks = this.preroll.slice();
+          this.speechSamples = this.prerollSamples;
+          this.preroll = [];
+          this.prerollSamples = 0;
           this.silenceMs = 0;
+          this.voicedMs = 0;
         }
         this.speechChunks.push(new Float32Array(data));
         this.speechSamples += data.length;
+        this.voicedMs += frameMs;
         this.silenceMs = 0;
         // Hard limit per segment (~15s) so long speech is split.
         if (this.speechSamples / inRate > 15) {
@@ -158,16 +169,24 @@ export class VoiceDictation {
         }
       } else {
         // Slowly learn background noise while quiet.
-        this.floor = this.floor * 0.96 + rms * 0.04;
+        this.floor = this.floor * 0.97 + rms * 0.03;
         if (this.speaking) {
           this.silenceMs += frameMs;
           // Keep a little trailing audio for natural endings.
-          if (this.silenceMs < 360) {
+          if (this.silenceMs < 420) {
             this.speechChunks.push(new Float32Array(data));
             this.speechSamples += data.length;
           }
-          if (this.silenceMs >= 520) {
+          if (this.silenceMs >= 560) {
             this.flushSegment(inRate, outRate);
+          }
+        } else {
+          // Remember the last ~300 ms of quiet audio.
+          this.preroll.push(new Float32Array(data));
+          this.prerollSamples += data.length;
+          while (this.prerollSamples > inRate * 0.3 && this.preroll.length > 1) {
+            const drop = this.preroll.shift()!;
+            this.prerollSamples -= drop.length;
           }
         }
       }
@@ -181,10 +200,13 @@ export class VoiceDictation {
     this.speechChunks = [];
     this.speechSamples = 0;
     this.silenceMs = 0;
+    const voiced = this.voicedMs;
+    this.voicedMs = 0;
     const seconds = total / inRate;
-    if (seconds < 0.22 || !chunks.length) return;
-    const merged = new Float32Array(total);
-    let off = 0;
+    if (seconds < 0.35 || voiced < 280 || !chunks.length) return;
+    const pad = Math.round(inRate * 0.12);
+    const merged = new Float32Array(total + pad * 2);
+    let off = pad;
     for (const c of chunks) {
       merged.set(c, off);
       off += c.length;
@@ -204,6 +226,9 @@ export class VoiceDictation {
         const j = await res.json();
         if (j.ok && j.text) {
           this.cb.onText?.(String(j.text).trim());
+          this.cb.onError?.('');
+        } else if (j.ok) {
+          // Heard only noise: keep listening without an error.
           this.cb.onError?.('');
         } else if (j.error) {
           this.cb.onError?.(String(j.error));

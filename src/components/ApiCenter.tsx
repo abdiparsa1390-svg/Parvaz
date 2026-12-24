@@ -50,11 +50,20 @@ function ProviderCard({
   const [showModels, setShowModels] = useState(false);
   const [modelQuery, setModelQuery] = useState('');
 
+  // Tidy order: recommended first, then chat models, then stronger models first.
+  const sortedModels = useMemo(() => {
+    const rank = (m: ProviderView['models'][number]) => (m.recommended ? 0 : m.chat ? 1 : 2);
+    return [...p.models].sort((a, b) => rank(a) - rank(b) || b.score - a.score || a.id.localeCompare(b.id));
+  }, [p.models]);
+
   const filteredModels = useMemo(() => {
     const q = modelQuery.trim().toLowerCase();
-    if (!q) return p.models;
-    return p.models.filter((m) => m.id.toLowerCase().includes(q));
-  }, [p.models, modelQuery]);
+    if (!q) return sortedModels;
+    return sortedModels.filter((m) => m.id.toLowerCase().includes(q));
+  }, [sortedModels, modelQuery]);
+
+  const previewModels = useMemo(() => sortedModels.slice(0, 6), [sortedModels]);
+  const manyModels = p.models.length > 6;
 
   const draftBody = () => {
     const body: { key?: string; baseUrl?: string; accountId?: string } = {};
@@ -301,16 +310,16 @@ function ProviderCard({
                     : 'فهرست پیش‌فرض — برای دریافت همه مدل‌ها کلید را ذخیره و تست اتصال را بزنید'}
                 </span>
               </div>
-              {p.models.length > 12 && (
+              {manyModels && (
                 <button className="btn" type="button" onClick={() => setShowModels((s) => !s)}>
-                  {showModels ? 'بستن فهرست' : `نمایش ${p.modelCount} مدل`}
+                  {showModels ? 'بستن فهرست' : `نمایش همه ${p.modelCount} مدل`}
                 </button>
               )}
             </div>
 
             {showModels && (
               <>
-                {p.models.length > 12 && (
+                {p.models.length > 8 && (
                   <input
                     className="input models-search"
                     value={modelQuery}
@@ -349,9 +358,9 @@ function ProviderCard({
                 </div>
               </>
             )}
-            {!showModels && p.models.length <= 12 && (
+            {!showModels && (
               <div className="models-list compact">
-                {p.models.map((m) => {
+                {previewModels.map((m) => {
                   const cool = p.cooldowns.find((c) => c.model === m.id || c.model === '*');
                   return (
                     <div className={`model-row ${m.recommended ? 'rec-row' : ''}`} key={m.id}>
@@ -374,6 +383,11 @@ function ProviderCard({
                     </div>
                   );
                 })}
+                {manyModels && (
+                  <button type="button" className="models-more" onClick={() => setShowModels(true)}>
+                    + {p.models.length - previewModels.length} مدل دیگر — نمایش همه
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -419,9 +433,9 @@ export default function ApiCenter({ providers, routerState, onRefresh }: Props) 
           <div>
             <h1>مرکز API</h1>
             <p>
-              ۱۰۰ ارائه‌دهنده رایگان و ۲۲ ارائه‌دهنده پولی (شامل ۱۲ سرویس ایرانی) اینجاست. کلید را بگذار؛ پرواز همه
-              مدل‌های هر ارائه‌دهنده را می‌گیرد، بر اساس قدرت رتبه‌بندی می‌کند و در صورت رسیدن به محدودیت نرخ،
-              بلافاصله مدل بعدی را امتحان می‌کند.
+              {freeCount} ارائه‌دهنده رایگان و {paidCount} ارائه‌دهنده پولی (شامل سرویس‌های ایرانی). کلید را بگذار؛ پرواز
+              همه مدل‌ها را می‌گیرد، بر اساس قدرت مرتب می‌کند و در صورت رسیدن به محدودیت نرخ، بلافاصله مدل بعدی را
+              امتحان می‌کند.
             </p>
           </div>
           <div className="api-stats">
