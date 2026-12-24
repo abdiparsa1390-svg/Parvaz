@@ -13,6 +13,7 @@ import {
   routeState,
   buildCandidates,
   modelStatsView,
+  getModelOrder,
 } from './router.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,8 +38,11 @@ app.get('/api/providers', (req, res) => {
 app.get('/api/router/state', (req, res) => {
   const store = getStore();
   const candidates = buildCandidates(store, null);
+  const orderPref = getModelOrder(store);
   res.json({
     ...routeState(),
+    orderMode: orderPref.mode,
+    order: orderPref.order,
     candidateCount: candidates.length,
     topCandidates: candidates.slice(0, 8).map((c) => ({
       providerId: c.providerId,
@@ -47,8 +51,31 @@ app.get('/api/router/state', (req, res) => {
       score: Math.round(c.rank ?? c.score),
       free: c.free,
       demoted: !!c.demoted,
+      manual: !!c.manual,
     })),
   });
+});
+
+app.post('/api/model-order', (req, res) => {
+  const store = getStore();
+  const body = req.body || {};
+  const current = getModelOrder(store);
+  const mode = body.mode === 'manual' ? 'manual' : body.mode === 'auto' ? 'auto' : current.mode;
+  let order = current.order;
+  if (Array.isArray(body.order)) {
+    const seen = new Set();
+    order = [];
+    for (const raw of body.order) {
+      const key = String(raw || '').trim();
+      if (!/^[a-z0-9-]+::.+$/i.test(key) || key.length > 200 || seen.has(key)) continue;
+      seen.add(key);
+      order.push(key);
+      if (order.length >= 200) break;
+    }
+  }
+  store.modelOrder = { mode, order };
+  saveStore(store);
+  res.json({ ok: true, orderMode: mode, order });
 });
 
 app.get('/api/models/stats', (req, res) => {

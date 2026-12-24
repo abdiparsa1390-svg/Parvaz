@@ -54,6 +54,8 @@ export type ProviderView = {
 
 export type RouterState = {
   cooldowns: Cooldown[];
+  orderMode?: 'auto' | 'manual';
+  order?: string[];
   candidateCount?: number;
   topCandidates?: {
     providerId: string;
@@ -61,8 +63,17 @@ export type RouterState = {
     model: string;
     score: number;
     free: boolean;
+    manual?: boolean;
   }[];
 };
+
+export function saveModelOrder(body: { mode?: 'auto' | 'manual'; order?: string[] }) {
+  return jsonFetch<{ ok: boolean; orderMode: 'auto' | 'manual'; order: string[] }>('/api/model-order', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
 
 export type Status = {
   configuredProviders: number;

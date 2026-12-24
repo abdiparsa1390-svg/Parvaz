@@ -488,6 +488,21 @@ export function buildCandidates(store, preferred = null) {
       a.providerId.localeCompare(b.providerId) ||
       a.model.localeCompare(b.model)
   );
+  // Manual order mode: user-picked models go first, in the exact order they set.
+  // Any remaining available models stay after them as fallback.
+  const orderPref = getModelOrder(store);
+  if (orderPref.mode === 'manual' && orderPref.order.length) {
+    const ordered = [];
+    for (const key of orderPref.order) {
+      const idx = list.findIndex((c) => `${c.providerId}::${c.model}` === key);
+      if (idx >= 0) {
+        const [item] = list.splice(idx, 1);
+        item.manual = true;
+        ordered.push(item);
+      }
+    }
+    list.unshift(...ordered);
+  }
   if (preferred) {
     const idx = list.findIndex((c) => `${c.providerId}::${c.model}` === preferred);
     if (idx > 0) {
@@ -497,6 +512,14 @@ export function buildCandidates(store, preferred = null) {
     }
   }
   return list;
+}
+
+// ----------------------------- Model use order preference -----------------------------
+export function getModelOrder(store) {
+  const mo = store?.modelOrder;
+  const mode = mo?.mode === 'manual' ? 'manual' : 'auto';
+  const order = Array.isArray(mo?.order) ? mo.order.filter((x) => typeof x === 'string' && x.includes('::')).slice(0, 200) : [];
+  return { mode, order };
 }
 
 // ----------------------------- Upstream errors & classification -----------------------------

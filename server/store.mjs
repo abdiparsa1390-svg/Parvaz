@@ -12,7 +12,7 @@ export const WORKSPACE_DIR = process.env.PARVAZ_WORKSPACE_DIR
   : path.join(__dirname, 'workspace');
 const FILE = path.join(DATA_DIR, 'store.json');
 
-const DEFAULT_STORE = { keys: {}, baseUrls: {}, accountIds: {} };
+const DEFAULT_STORE = { keys: {}, baseUrls: {}, accountIds: {}, modelOrder: { mode: 'auto', order: [] } };
 
 function ensureDirs() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -24,18 +24,23 @@ export function getStore() {
   try {
     if (fs.existsSync(FILE)) {
       const data = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+      const order = data.modelOrder && typeof data.modelOrder === 'object' ? data.modelOrder : {};
       return {
         ...DEFAULT_STORE,
         ...data,
         keys: data.keys || {},
         baseUrls: data.baseUrls || {},
         accountIds: data.accountIds || {},
+        modelOrder: {
+          mode: order.mode === 'manual' ? 'manual' : 'auto',
+          order: Array.isArray(order.order) ? order.order.filter((x) => typeof x === 'string') : [],
+        },
       };
     }
   } catch {
     // ignore corrupted file and fall back to defaults
   }
-  return { ...DEFAULT_STORE, keys: {}, baseUrls: {}, accountIds: {} };
+  return { ...DEFAULT_STORE, keys: {}, baseUrls: {}, accountIds: {}, modelOrder: { mode: 'auto', order: [] } };
 }
 
 export function saveStore(store) {

@@ -3,6 +3,7 @@ import {
   deleteProviderKey,
   ProviderView,
   RouterState,
+  saveModelOrder,
   saveProviderKey,
   testProvider,
 } from '../api';
@@ -397,6 +398,231 @@ function ProviderCard({
   );
 }
 
+type OrderItem = { key: string; providerId: string; provider: string; model: string; score: number };
+
+function OrderPanel({
+  providers,
+  routerState,
+  onRefresh,
+}: {
+  providers: ProviderView[];
+  routerState: RouterState | null;
+  onRefresh: () => Promise<void>;
+}) {
+  const savedMode = routerState?.orderMode === 'manual' ? 'manual' : 'auto';
+  const [mode, setMode] = useState<'auto' | 'manual'>(savedMode);
+  const [draft, setDraft] = useState<string[]>(() => routerState?.order || []);
+  const [addQuery, setAddQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [synced, setSynced] = useState('');
+
+  const savedOrder = routerState?.order || [];
+  const savedSig = `${savedMode}|${savedOrder.join(',')}`;
+  // Keep the editor in sync when the saved preference changes on the server.
+  if (synced !== savedSig) {
+    setSynced(savedSig);
+    setMode(savedMode);
+    setDraft(savedOrder);
+  }
+
+  const available = useMemo(() => {
+    const out: OrderItem[] = [];
+    for (const p of providers) {
+      if (!p.configured || p.noKey) {
+        continue;
+      }
+      for (const m of p.models) {
+        if (!m.chat) continue;
+        out.push({ key: `${p.id}::${m.id}`, providerId: p.id, provider: p.fa || p.name, model: m.id, score: m.score });
+      }
+    }
+    out.sort((a, b) => b.score - a.score || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
+    return out;
+  }, [providers]);
+
+  const byKey = useMemo(() => new Map(available.map((a) => [a.key, a])), [available]);
+  const activeOrder = draft.filter((k) => byKey.has(k));
+  const remaining = available.filter((a) => !activeOrder.includes(a.key));
+  const q = addQuery.trim().toLowerCase();
+  const filteredRemaining = (q
+    ? remaining.filter((a) => `${a.provider} ${a.providerId} ${a.model}`.toLowerCase().includes(q))
+    : remaining
+  ).slice(0, 40);
+
+  const changeMode = async (next: 'auto' | 'manual') => {
+    setMsg(null);
+    setMode(next);
+    if (next === 'auto') {
+      setBusy(true);
+      try {
+        await saveModelOrder({ mode: 'auto', order: activeOrder });
+        setMsg({ kind: 'ok', text: 'حالت پیشنهادی فعال شد؛ قوی‌ترین مدل‌ها خودکار اول استفاده می‌شوند.' });
+        await onRefresh();
+      } catch (e: any) {
+        setMsg({ kind: 'err', text: String(e?.message || e) });
+      } finally {
+        setBusy(false);
+      }
+    } else {
+      setDraft(savedOrder);
+    }
+  };
+
+  const move = (key: string, dir: -1 | 1) => {
+    const list = [...activeOrder];
+    const i = list.indexOf(key);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    setDraft(list);
+    setMsg(null);
+  };
+
+  const add = (key: string) => {
+    setDraft([...activeOrder, key]);
+    setMsg(null);
+  };
+
+  const remove = (key: string) => {
+    setDraft(activeOrder.filter((k) => k !== key));
+    setMsg(null);
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await saveModelOrder({ mode: 'manual', order: activeOrder });
+      setMsg({
+        kind: 'ok',
+        text: activeOrder.length
+          ? 'ترتیب دستی ذخیره شد؛ مدل‌ها به همین ترتیب امتحان می‌شوند و مدل‌های دیگر بعد از آن‌ها هستند.'
+          : 'ذخیره شد. چون مدلی انتخاب نشده، ترتیب پیشنهادی استفاده می‌شود.',
+      });
+      await onRefresh();
+    } catch (e: any) {
+      setMsg({ kind: 'err', text: String(e?.message || e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dirty = mode === 'manual' && activeOrder.join(',') !== savedOrder.join(',');
+
+  return (
+    <div className="panel order-panel">
+      <div className="panel-title">ترتیب استفاده از مدل‌ها</div>
+      <div className="order-modes">
+        <button
+          type="button"
+          className={`order-mode ${mode === 'auto' ? 'active' : ''}`}
+          onClick={() => changeMode('auto')}
+          disabled={busy}
+        >
+          <b>حالت پیشنهادی</b>
+          <span>خودکار: قوی‌ترین مدل‌های آماده به ترتیب قدرت و سرعت امتحان می‌شوند.</span>
+        </button>
+        <button
+          type="button"
+          className={`order-mode ${mode === 'manual' ? 'active' : ''}`}
+          onClick={() => changeMode('manual')}
+          disabled={busy}
+        >
+          <b>حالت دستی</b>
+          <span>خودت انتخاب کن کدام مدل اول امتحان شود و ترتیب بقیه را تعیین کن.</span>
+        </button>
+      </div>
+
+      {mode === 'manual' && (
+        <div className="order-editor">
+          {activeOrder.length === 0 && (
+            <div className="order-empty">
+              هنوز مدلی انتخاب نشده. از فهرست پایین مدل اضافه کن؛ اگر مدلی انتخاب نکنی ترتیب پیشنهادی استفاده می‌شود.
+            </div>
+          )}
+          {activeOrder.length > 0 && (
+            <div className="order-list">
+              {activeOrder.map((key, i) => {
+                const item = byKey.get(key)!;
+                return (
+                  <div className="order-row" key={key}>
+                    <span className="order-n">{i + 1}</span>
+                    <span className="order-name">
+                      {item.provider} / <span className="mono">{item.model}</span>
+                    </span>
+                    <span className="order-score" title="امتیاز قدرت مدل">
+                      {item.score}
+                    </span>
+                    <button type="button" className="order-btn" disabled={i === 0} onClick={() => move(key, -1)} title="بالا">
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="order-btn"
+                      disabled={i === activeOrder.length - 1}
+                      onClick={() => move(key, 1)}
+                      title="پایین"
+                    >
+                      ↓
+                    </button>
+                    <button type="button" className="order-btn danger" onClick={() => remove(key)} title="حذف از ترتیب">
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="order-add">
+            <div className="order-add-title">افزودن مدل به ترتیب:</div>
+            {available.length === 0 ? (
+              <div className="order-empty">
+                هنوز ارائه‌دهنده‌ای با کلید فعال نداری. اول در همین صفحه کلید یک ارائه‌دهنده را ذخیره و تست کن.
+              </div>
+            ) : (
+              <>
+                <input
+                  className="input models-search"
+                  value={addQuery}
+                  onChange={(e) => setAddQuery(e.target.value)}
+                  placeholder="جستجوی مدل برای افزودن…"
+                />
+                <div className="order-pick">
+                  {filteredRemaining.length === 0 && <div className="empty-row">مدل دیگری برای افزودن نیست.</div>}
+                  {filteredRemaining.map((a) => (
+                    <button type="button" className="order-pick-row" key={a.key} onClick={() => add(a.key)}>
+                      <span className="order-pick-plus">+</span>
+                      <span className="order-name">
+                        {a.provider} / <span className="mono">{a.model}</span>
+                      </span>
+                      <span className="order-score">{a.score}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="order-actions">
+            <button type="button" className="btn primary" onClick={save} disabled={busy || !dirty}>
+              {busy ? 'در حال ذخیره…' : 'ذخیره ترتیب دستی'}
+            </button>
+            {dirty && savedMode === 'manual' && (
+              <button type="button" className="btn" onClick={() => setDraft(savedOrder)} disabled={busy}>
+                لغو تغییرات
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {msg && <div className={`pmsg ${msg.kind}`}>{msg.text}</div>}
+    </div>
+  );
+}
+
 export default function ApiCenter({ providers, routerState, onRefresh }: Props) {
   const [tab, setTab] = useState<'free' | 'paid'>('free');
   const [query, setQuery] = useState('');
@@ -482,15 +708,24 @@ export default function ApiCenter({ providers, routerState, onRefresh }: Props) 
           </div>
         </div>
 
+        <OrderPanel providers={providers} routerState={routerState} onRefresh={onRefresh} />
+
         <div className="panel chain-panel">
-          <div className="panel-title">زنجیره مسیریابی فعلی (بر اساس قدرت مدل‌ها)</div>
+          <div className="panel-title">
+            {routerState?.orderMode === 'manual'
+              ? 'زنجیره مسیریابی فعلی (ترتیب دستی)'
+              : 'زنجیره مسیریابی فعلی (بر اساس قدرت مدل‌ها)'}
+          </div>
           {routerState?.topCandidates?.length ? (
             <div className="chain">
               {routerState.topCandidates.map((c, i) => (
                 <span key={`${c.providerId}::${c.model}`} className="chain-item">
                   {i > 0 && <span className="chain-arrow">←</span>}
-                  <span className={`chain-chip ${c.free ? 'free' : ''}`} title={`امتیاز قدرت ${c.score}`}>
-                    <b>{c.score}</b>
+                  <span
+                    className={`chain-chip ${c.free ? 'free' : ''} ${c.manual ? 'manual' : ''}`}
+                    title={c.manual ? 'از ترتیب دستی' : `امتیاز قدرت ${c.score}`}
+                  >
+                    {c.manual ? <b>دستی</b> : <b>{c.score}</b>}
                     <span>
                       {c.provider} / <span className="mono">{c.model}</span>
                     </span>
