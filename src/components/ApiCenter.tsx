@@ -4,6 +4,7 @@ import {
   ProviderView,
   RouterState,
   saveModelOrder,
+  saveModelWait,
   saveProviderKey,
   testProvider,
 } from '../api';
@@ -175,6 +176,21 @@ function ProviderCard({
             </div>
           )}
 
+          {((p.hasKey && !p.noKey) || (p.needsAccountId && p.hasAccountId)) && (
+            <div className="saved-line">
+              {p.hasKey && !p.noKey && (
+                <span>
+                  کلید ذخیره‌شده: <span className="mono" dir="ltr">{p.keyMasked}</span>
+                </span>
+              )}
+              {p.needsAccountId && p.hasAccountId && (
+                <span>
+                  شناسه حساب: <span className="mono" dir="ltr">{p.accountIdMasked}</span>
+                </span>
+              )}
+            </div>
+          )}
+
           {p.needsAccountId && (
             <div className="adv-box">
               <label>شناسه حساب (Account ID)</label>
@@ -184,11 +200,7 @@ function ProviderCard({
                   dir="ltr"
                   value={accountDraft}
                   onChange={(e) => setAccountDraft(e.target.value)}
-                  placeholder={
-                    p.hasAccountId
-                      ? `ذخیره شده: ${p.accountIdMasked} — برای تغییر شناسه جدید را وارد کنید`
-                      : 'Account ID را اینجا بگذارید…'
-                  }
+                  placeholder={p.hasAccountId ? 'برای تغییر، شناسه حساب جدید را وارد کنید…' : 'Account ID را اینجا بگذارید…'}
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -210,7 +222,7 @@ function ProviderCard({
               onChange={(e) => setKeyDraft(e.target.value)}
               placeholder={
                 p.hasKey
-                  ? `ذخیره شده: ${p.keyMasked} — برای تغییر کلید جدید را وارد کنید`
+                  ? 'برای تغییر، کلید جدید را وارد کنید…'
                   : p.noKey
                   ? 'این ارائه‌دهنده به کلید نیاز ندارد (لوکال)'
                   : 'کلید API را اینجا بگذارید…'
@@ -623,6 +635,125 @@ function OrderPanel({
   );
 }
 
+const WAIT_PRESETS = [
+  { sec: 4, label: 'سریع', hint: '۴ ثانیه' },
+  { sec: 7, label: 'متعادل', hint: '۷ ثانیه' },
+  { sec: 15, label: 'صبور', hint: '۱۵ ثانیه' },
+  { sec: 30, label: 'خیلی صبور', hint: '۳۰ ثانیه' },
+];
+
+function WaitPanel({ routerState, onRefresh }: { routerState: RouterState | null; onRefresh: () => Promise<void> }) {
+  const saved = routerState?.modelWaitSec ?? 7;
+  const [sec, setSec] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [synced, setSynced] = useState(saved);
+  if (synced !== saved) {
+    setSynced(saved);
+    setSec(saved);
+  }
+
+  const clamp = (n: number) => Math.min(120, Math.max(2, Math.round(n || 2)));
+  const dirty = clamp(sec) !== saved;
+
+  const save = async (value?: number) => {
+    const next = clamp(value ?? sec);
+    setBusy(true);
+    setMsg(null);
+    try {
+      await saveModelWait(next);
+      setSec(next);
+      setMsg({ kind: 'ok', text: `ذخیره شد: هر مدل تا ${next} ثانیه صبر می‌کند تا پاسخ را شروع کند.` });
+      await onRefresh();
+    } catch (e: any) {
+      setMsg({ kind: 'err', text: String(e?.message || e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel wait-panel">
+      <div className="wait-head">
+        <div>
+          <div className="panel-title">مقدار صبر برای هر مدل</div>
+          <div className="wait-desc">
+            هر مدل تا این مدت صبر می‌کند تا شروع به جواب دادن کند. اگر در این مدت جوابی نیامد، پرواز خودکار مدل بعدی را
+            امتحان می‌کند. عدد کمتر = پاسخ سریع‌تر و سوییچ سریع‌تر؛ عدد بیشتر = فرصت بیشتر به مدل‌های کند.
+          </div>
+        </div>
+        <div className="wait-value">
+          <b>{clamp(sec)}</b>
+          <span>ثانیه</span>
+        </div>
+      </div>
+
+      <div className="wait-presets">
+        {WAIT_PRESETS.map((w) => (
+          <button
+            key={w.sec}
+            type="button"
+            className={`wait-preset ${clamp(sec) === w.sec ? 'active' : ''}`}
+            onClick={() => setSec(w.sec)}
+            disabled={busy}
+          >
+            <b>{w.label}</b>
+            <span>{w.hint}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="wait-slider-row">
+        <span className="wait-end">۲ ثانیه</span>
+        <input
+          className="wait-slider"
+          type="range"
+          min={2}
+          max={60}
+          step={1}
+          value={Math.min(60, clamp(sec))}
+          onChange={(e) => {
+            setSec(Number(e.target.value));
+            setMsg(null);
+          }}
+          disabled={busy}
+          aria-label="مقدار صبر برای هر مدل به ثانیه"
+        />
+        <span className="wait-end">۶۰ ثانیه</span>
+        <input
+          className="input wait-number"
+          type="number"
+          dir="ltr"
+          min={2}
+          max={120}
+          value={sec}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setSec(Number.isFinite(v) ? v : 2);
+            setMsg(null);
+          }}
+          onBlur={() => setSec(clamp(sec))}
+          disabled={busy}
+          aria-label="عدد صبر به ثانیه"
+        />
+      </div>
+
+      <div className="wait-actions">
+        <button type="button" className="btn primary" onClick={() => save()} disabled={busy || !dirty}>
+          {busy ? 'در حال ذخیره…' : 'ذخیره مقدار صبر'}
+        </button>
+        {saved !== 7 && (
+          <button type="button" className="btn" onClick={() => save(7)} disabled={busy}>
+            برگشت به پیش‌فرض (۷ ثانیه)
+          </button>
+        )}
+      </div>
+
+      {msg && <div className={`pmsg ${msg.kind}`}>{msg.text}</div>}
+    </div>
+  );
+}
+
 export default function ApiCenter({ providers, routerState, onRefresh }: Props) {
   const [tab, setTab] = useState<'free' | 'paid'>('free');
   const [query, setQuery] = useState('');
@@ -703,37 +834,42 @@ export default function ApiCenter({ providers, routerState, onRefresh }: Props) 
             <span className="step-n">۳</span>
             <div>
               <b>پرواز خودکار</b>
-              <div>قوی‌ترین مدل‌ها اول می‌روند؛ با محدودیت نرخ، سریع به مدل بعدی سوییچ می‌شود.</div>
+              <div>قوی‌ترین مدل‌ها اول می‌روند؛ با محدودیت نرخ یا دیر جواب دادن، سریع به مدل بعدی سوییچ می‌شود.</div>
             </div>
           </div>
         </div>
 
         <OrderPanel providers={providers} routerState={routerState} onRefresh={onRefresh} />
+        <WaitPanel routerState={routerState} onRefresh={onRefresh} />
 
         <div className="panel chain-panel">
           <div className="panel-title">
             {routerState?.orderMode === 'manual'
               ? 'زنجیره مسیریابی فعلی (ترتیب دستی)'
               : 'زنجیره مسیریابی فعلی (بر اساس قدرت مدل‌ها)'}
+            <span className="chain-wait">هر مدل تا {routerState?.modelWaitSec ?? 7} ثانیه صبر می‌کند</span>
           </div>
           {routerState?.topCandidates?.length ? (
-            <div className="chain">
+            <div className="chain-list">
               {routerState.topCandidates.map((c, i) => (
-                <span key={`${c.providerId}::${c.model}`} className="chain-item">
-                  {i > 0 && <span className="chain-arrow">←</span>}
-                  <span
-                    className={`chain-chip ${c.free ? 'free' : ''} ${c.manual ? 'manual' : ''}`}
-                    title={c.manual ? 'از ترتیب دستی' : `امتیاز قدرت ${c.score}`}
-                  >
-                    {c.manual ? <b>دستی</b> : <b>{c.score}</b>}
-                    <span>
-                      {c.provider} / <span className="mono">{c.model}</span>
-                    </span>
+                <div
+                  key={`${c.providerId}::${c.model}`}
+                  className={`chain-row ${c.free ? 'free' : ''} ${c.manual ? 'manual' : ''}`}
+                >
+                  <span className="chain-n">{i + 1}</span>
+                  <span className="chain-provider">{c.provider}</span>
+                  <span className="chain-model mono">{c.model}</span>
+                  {c.manual ? <span className="chain-tag manual">دستی</span> : null}
+                  {c.free ? <span className="chain-tag free">رایگان</span> : null}
+                  <span className="chain-score" title="امتیاز قدرت مدل">
+                    {c.score}
                   </span>
-                </span>
+                </div>
               ))}
               {routerState.candidateCount && routerState.candidateCount > routerState.topCandidates.length ? (
-                <span className="chain-more">+ {routerState.candidateCount - routerState.topCandidates.length} مدل دیگر در صف</span>
+                <div className="chain-more">
+                  + {routerState.candidateCount - routerState.topCandidates.length} مدل دیگر در صف پشتیبان
+                </div>
               ) : null}
             </div>
           ) : (

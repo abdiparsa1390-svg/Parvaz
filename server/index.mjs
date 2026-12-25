@@ -14,6 +14,7 @@ import {
   buildCandidates,
   modelStatsView,
   getModelOrder,
+  getModelWaitSec,
 } from './router.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -43,6 +44,7 @@ app.get('/api/router/state', (req, res) => {
     ...routeState(),
     orderMode: orderPref.mode,
     order: orderPref.order,
+    modelWaitSec: getModelWaitSec(store),
     candidateCount: candidates.length,
     topCandidates: candidates.slice(0, 8).map((c) => ({
       providerId: c.providerId,
@@ -85,6 +87,17 @@ app.get('/api/models/stats', (req, res) => {
     demoted: stats.filter((s) => s.demoted).length,
     models: stats.slice(0, 80),
   });
+});
+
+app.post('/api/settings/model-wait', (req, res) => {
+  const store = getStore();
+  const sec = Math.round(Number(req.body?.sec));
+  if (!Number.isFinite(sec) || sec < 2 || sec > 120) {
+    return res.status(400).json({ ok: false, error: 'مقدار صبر باید بین ۲ تا ۱۲۰ ثانیه باشد.' });
+  }
+  store.modelWaitSec = sec;
+  saveStore(store);
+  res.json({ ok: true, modelWaitSec: sec });
 });
 
 const KEY_RE = /^[\x21-\x7E]+$/;

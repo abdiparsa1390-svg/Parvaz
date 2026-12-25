@@ -522,6 +522,12 @@ export function getModelOrder(store) {
   return { mode, order };
 }
 
+// How long (in seconds) one model may take before the next model is tried.
+export function getModelWaitSec(store) {
+  const n = Number(store?.modelWaitSec);
+  return Number.isFinite(n) && n > 0 ? Math.min(120, Math.max(2, Math.round(n))) : 7;
+}
+
 // ----------------------------- Upstream errors & classification -----------------------------
 class UpstreamError extends Error {
   constructor(status, body = '', headers = null) {
@@ -598,7 +604,7 @@ async function* sseLines(response) {
   if (buf.trim()) yield buf.trim();
 }
 
-async function openAiStream({ base, key, model, messages, tools, onDelta, onReasoning }) {
+async function openAiStream({ base, key, model, messages, tools, onDelta, onReasoning, waitMs = 7000 }) {
   const headers = { 'Content-Type': 'application/json' };
   if (key) {
     key = checkHeaderKey(key);
@@ -611,7 +617,7 @@ async function openAiStream({ base, key, model, messages, tools, onDelta, onReas
   }
   const controller = new AbortController();
   // If no response headers arrive quickly, move to the next model instead of waiting.
-  const timer = setTimeout(() => controller.abort(new Error('first-token timeout')), 7000);
+  const timer = setTimeout(() => controller.abort(new Error('first-token timeout')), waitMs);
   let res;
   try {
     res = await fetch(`${base}/chat/completions`, {
@@ -661,7 +667,7 @@ async function openAiStream({ base, key, model, messages, tools, onDelta, onReas
     try {
       controller.abort(new Error('first-token timeout'));
     } catch {}
-  }, 6500);
+  }, waitMs);
   const clearFirst = () => {
     if (firstTimer) {
       clearTimeout(firstTimer);
@@ -726,7 +732,7 @@ async function openAiStream({ base, key, model, messages, tools, onDelta, onReas
   };
 }
 
-async function anthropicStream({ base, key, model, messages, tools, onDelta }) {
+async function anthropicStream({ base, key, model, messages, tools, onDelta, waitMs = 7000 }) {
   const headers = {
     'Content-Type': 'application/json',
     'x-api-key': key,
@@ -784,7 +790,7 @@ async function anthropicStream({ base, key, model, messages, tools, onDelta }) {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(Math.max(90000, waitMs * 6)),
     });
   } catch (e) {
     throw new UpstreamError(0, String(e?.message || e));
@@ -851,11 +857,11 @@ async function anthropicStream({ base, key, model, messages, tools, onDelta }) {
   };
 }
 
-async function callUpstreamChat({ provider, base, key, model, messages, tools, onDelta, onReasoning }) {
+async function callUpstreamChat({ provider, base, key, model, messages, tools, onDelta, onReasoning, waitMs }) {
   if (provider.api === 'anthropic') {
-    return anthropicStream({ base, key, model, messages, tools, onDelta });
+    return anthropicStream({ base, key, model, messages, tools, onDelta, waitMs });
   }
-  return openAiStream({ base, key, model, messages, tools, onDelta, onReasoning });
+  return openAiStream({ base, key, model, messages, tools, onDelta, onReasoning, waitMs });
 }
 
 // ----------------------------- Chat orchestration with automatic fast fallback -----------------------------
@@ -898,6 +904,7 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
     'این پاسخ بدون اجرای هیچ ابزاری بود و هنوز کاری انجام نشده است. خواسته کاربر را همین حالا با ابزارهای موجود واقعاً انجام بده ' +
     '(مثلاً برای نقاشی در Paint از paint_draw استفاده کن) و بعد پاسخ نهایی کوتاه بده. اگر واقعاً نیازی به ابزار نیست، فقط پاسخ درست را بده.';
   const maxIterations = agent ? 12 : 1;
+  const waitMs = getModelWaitSec(store) * 1000;
 
   for (let iter = 0; iter < maxIterations; iter++) {
     const candidates = buildCandidates(store, iter === 0 ? preferred : null);
@@ -947,6 +954,7 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
             tools: useTools,
             onDelta,
             onReasoning,
+            waitMs,
           });
         } catch (err) {
           // Some providers reject the tools field: retry the same model without tools.
@@ -960,6 +968,7 @@ export async function handleChat({ messages, preferred, agent, lang, store, emit
               tools: undefined,
               onDelta,
               onReasoning,
+              waitMs,
             });
             toolsDisabled = true;
           } else {

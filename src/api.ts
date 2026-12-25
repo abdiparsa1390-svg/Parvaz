@@ -56,6 +56,7 @@ export type RouterState = {
   cooldowns: Cooldown[];
   orderMode?: 'auto' | 'manual';
   order?: string[];
+  modelWaitSec?: number;
   candidateCount?: number;
   topCandidates?: {
     providerId: string;
@@ -66,6 +67,14 @@ export type RouterState = {
     manual?: boolean;
   }[];
 };
+
+export function saveModelWait(sec: number) {
+  return jsonFetch<{ ok: boolean; modelWaitSec: number }>('/api/settings/model-wait', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sec }),
+  });
+}
 
 export function saveModelOrder(body: { mode?: 'auto' | 'manual'; order?: string[] }) {
   return jsonFetch<{ ok: boolean; orderMode: 'auto' | 'manual'; order: string[] }>('/api/model-order', {

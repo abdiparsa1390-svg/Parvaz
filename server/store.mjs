@@ -12,7 +12,7 @@ export const WORKSPACE_DIR = process.env.PARVAZ_WORKSPACE_DIR
   : path.join(__dirname, 'workspace');
 const FILE = path.join(DATA_DIR, 'store.json');
 
-const DEFAULT_STORE = { keys: {}, baseUrls: {}, accountIds: {}, modelOrder: { mode: 'auto', order: [] } };
+const DEFAULT_STORE = { keys: {}, baseUrls: {}, accountIds: {}, modelOrder: { mode: 'auto', order: [] }, modelWaitSec: 7 };
 
 function ensureDirs() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -25,6 +25,7 @@ export function getStore() {
     if (fs.existsSync(FILE)) {
       const data = JSON.parse(fs.readFileSync(FILE, 'utf8'));
       const order = data.modelOrder && typeof data.modelOrder === 'object' ? data.modelOrder : {};
+      const waitNum = Number(data.modelWaitSec);
       return {
         ...DEFAULT_STORE,
         ...data,
@@ -35,12 +36,13 @@ export function getStore() {
           mode: order.mode === 'manual' ? 'manual' : 'auto',
           order: Array.isArray(order.order) ? order.order.filter((x) => typeof x === 'string') : [],
         },
+        modelWaitSec: Number.isFinite(waitNum) && waitNum > 0 ? Math.min(120, Math.max(2, Math.round(waitNum))) : 7,
       };
     }
   } catch {
     // ignore corrupted file and fall back to defaults
   }
-  return { ...DEFAULT_STORE, keys: {}, baseUrls: {}, accountIds: {}, modelOrder: { mode: 'auto', order: [] } };
+  return { ...DEFAULT_STORE, keys: {}, baseUrls: {}, accountIds: {}, modelOrder: { mode: 'auto', order: [] }, modelWaitSec: 7 };
 }
 
 export function saveStore(store) {

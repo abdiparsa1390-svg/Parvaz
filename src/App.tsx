@@ -47,9 +47,11 @@ export default function App() {
         />
       ) : (
         <div className="api-wrap">
-          <button type="button" className="back-btn" onClick={() => setPage('workspace')}>
-            → بازگشت به گفتگو
-          </button>
+          <div className="api-bar">
+            <button type="button" className="back-btn" onClick={() => setPage('workspace')}>
+              → بازگشت به گفتگو
+            </button>
+          </div>
           <ApiCenter providers={providers} routerState={routerState} onRefresh={refresh} />
         </div>
       )}

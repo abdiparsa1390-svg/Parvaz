@@ -725,7 +725,7 @@ export default function Workspace({ providers, routerState, configuredCount, onO
           <div className="rail2-meta">
             <span className={`dot2 ${hasProvider ? 'on' : ''}`} />
             {hasProvider ? `${configuredProviders.length || configuredCount} سرویس فعال` : 'کلیدی اضافه نشده'}
-            {cooldownCount > 0 && <span className="muted2"> · {cooldownCount} در صف</span>}
+            {cooldownCount > 0 && <span className="muted2"> · {cooldownCount} در محدودیت</span>}
           </div>
         </div>
       </aside>
@@ -741,8 +741,9 @@ export default function Workspace({ providers, routerState, configuredCount, onO
             <option value="auto">خودکار</option>
             {configuredProviders.map((p) => (
               <optgroup key={p.id} label={p.fa}>
-                {p.models
+                {[...p.models]
                   .filter((m) => m.chat)
+                  .sort((a, b) => Number(b.recommended) - Number(a.recommended) || b.score - a.score)
                   .slice(0, 60)
                   .map((m) => (
                     <option key={m.id} value={`${p.id}::${m.id}`}>
@@ -885,7 +886,7 @@ export default function Workspace({ providers, routerState, configuredCount, onO
               onKeyDown={handleKeyDown}
               placeholder="بگو یا تایپ کن…"
               rows={1}
-              dir="auto"
+              dir={input ? 'auto' : 'rtl'}
             />
             {streaming ? (
               <button type="button" className="send2 stop" onClick={stopStream} title="توقف">
